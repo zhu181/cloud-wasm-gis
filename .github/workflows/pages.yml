@@ -27,6 +27,8 @@ jobs:
       # Format + lint + types. `vp check` is the single gate (ADR-0008).
       - run: npm run check
       - run: npm run build
+      - name: Install the browser Playwright drives
+        run: vp exec playwright install --with-deps chromium
       - name: Smoke test the built site
         run: |
           npm run test:e2e -- --reporter=list
