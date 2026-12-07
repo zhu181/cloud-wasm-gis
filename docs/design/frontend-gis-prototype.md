@@ -130,7 +130,9 @@ STAC search -> direct COG access -> local WASM analysis -> render results back
 | Script persistence | localStorage autosave + explicit export/import `.json` | No URL sharing (code + data references get too long and leak) |
 | Result rendering | Script explicitly calls `ctx.map.addLayer()`, intermediates are never auto-stacked | Avoids layer explosion |
 
-### Branch 5 · Cloud analysis (openEO)
+### Branch 5 · Cloud analysis (openEO) — dropped, see ADR-0010
+
+The analysis below is kept as the record of the option that was rejected. CDSE cannot register a redirect URI for a static origin, refuses the device grant, and forbids shipping a client secret, so the cloud chain is replaced by streamed compute in the browser (ADR-0010).
 
 | Decision | Conclusion | Rationale / cost |
 | --- | --- | --- |
@@ -202,7 +204,7 @@ user uploads plugin.wasm -> File -> ArrayBuffer -> ctx.plugin(bytes, {input.tif}
   -> files["output.tif"] -> ctx.map.addLayer(...)
 ```
 
-**Cloud chain**
+**Cloud chain** (dropped — ADR-0010; kept as the record of the rejected option)
 
 ```
 click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
@@ -252,8 +254,8 @@ click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
 ## 9. Amendments (2026-12-07 wayfinding round)
 
 - The destination of the current planning effort is an implementation-ready plan (spec plus ordered build tasks); no application code is written while planning.
-- Delivery is milestone-gated: M1 bbox -> Sentinel-2 -> COG -> local NDVI -> render; M2 custom WASI plugin; M3 openEO job. M2/M3 are only detailed once the preceding milestone proves out.
-- The openEO backend targeted for the cloud chain is Copernicus Data Space Ecosystem (CDSE).
+- Delivery is milestone-gated: M1 bbox -> Sentinel-2 -> COG -> local NDVI -> render; M2 custom WASI plugin; M3 **streamed compute in the browser** (windowed `CogStream` range reads over the same CORS-open assets, no account, no token). M2/M3 are only detailed once the preceding milestone proves out.
+- ~~The openEO backend targeted for the cloud chain is Copernicus Data Space Ecosystem (CDSE).~~ Superseded: the openEO chain is dropped because a static origin cannot obtain a redirect-capable OAuth client on CDSE and a service-account secret must not ship in a bundle (ADR-0010).
 - The prototype is deployed to GitHub Pages (static, project base path `/cloud-wasm-gis/`; no COOP/COEP headers, so `crossOriginIsolated` is unavailable by design).
 - NDVI in M1 is computed in JavaScript over bands decoded with `ctx.raster.read(...).read_band_f64()`, not via a WASI tool; the tool path is proved separately at M2.
 - The script sandbox shadows `fetch`, `XMLHttpRequest`, `WebSocket`, `Worker`, `importScripts`, and `eval` inside the `new Function` scope; this is an ergonomics boundary, explicitly not a security boundary.
@@ -265,6 +267,7 @@ click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
 - The byte→layer path is pinned: worker-held COG bytes go straight into deck.gl's `COGLayer` (via `MapboxOverlay`), because `COGInput` accepts an `ArrayBuffer` and the layer reprojects on the GPU; NDVI output is encoded to an RGBA PNG with `OffscreenCanvas.convertToBlob()` and shown as a MapLibre `image` source after lon/lat resampling. No blob URL for COGs, no `addProtocol` (it would require in-worker Mercator reprojection, and Sentinel-2 is UTM), OPFS only as a fallback. See #4 and #9.
 - The kernel surface is **curated, not proxied**: `geolibre-wasm` publishes 1066 callable ids, and v1 exposes five (`raster_calculator`, `reproject_raster`, `extract_cog_subset`, `clip_raster_to_polygon`, `raster_summary_stats`). Probing showed 421 of 428 raster tools make `--output` optional and return success with no bytes, in-place tools lose their result to the runner's harvest filter, and argv grammar is per-tool and unvalidated — so a generic `run.tool` would make "worked" and "produced nothing" indistinguishable. M1 needs none of the five. See #12 and `docs/ctx-api.md`.
 - CDSE is browser-viable for the API surface (job create, poll, `getResultsAsStac()`), but two constraints bind M3: the OAuth redirect URI is a strict whitelist that must be proven for the Pages origin before the flow is built, and presigned result assets carry no CORS headers, so raster bytes cannot be fetched from `s3.waw3-1.openeo.v1.dataspace.copernicus.eu` — the `items11/{user_base64}/{secure_key}` route on the CORS-open API host must be proven or M3 shows metadata only. See #6, #14, and ADR-0007.
+- Both constraints were then probed to the end on 2026-12-07 and the answer was no: the SPA option grants `authorization_code` (the authorize error moves from `invalid_request` to `Invalid parameter: redirect_uri`) but the Dashboard exposes **no redirect-URI field**, the device grant answers `unauthorized_client`, and a client-credentials secret cannot ship in a public bundle. The openEO chain is dropped; M3 becomes streamed compute in the browser over the same CORS-open COG assets, and `ctx.openeo` leaves the contract. See ADR-0010.
 
 ---
 
@@ -274,6 +277,5 @@ click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
 - [ ] The script editor autocompletes `ctx.*`
 - [ ] The NDVI main chain produces a layer within 2 seconds of pressing run (small data)
 - [ ] Upload a custom `.wasm` plugin; `ctx.plugin` runs it and renders the result
-- [ ] Clicking "connect openEO" completes the OIDC+PKCE login
-- [ ] After an openEO batch job finishes, the result loads as a STAC Item and sits on screen next to the local result *if* the raster-bytes route is proven (see below)
+- [ ] A streamed read over HTTP range requests produces a second STAC Item that sits on screen next to the local result (M3, ADR-0010)
 - [ ] No self-hosted backend, no API key, single page, no reload, end to end
