@@ -1,0 +1,298 @@
+# `ctx` v1 — the script-facing contract
+
+Status: **proposed** (answers #8). This file *is* the source of truth: the Monaco `ctx.d.ts` shipped to the
+editor is generated from the declarations below, and the worker implements them literally. Signatures marked
+**[pinned]** are copied from a real package (see `research/`), not invented.
+
+## 0. Conventions
+
+| Rule | Detail |
+|---|---|
+| Coordinates | `[lon, lat]` WGS84 degrees, `BBox = [west, south, east, north]`. Never UTM, never pixel space. |
+| Bytes | `ArrayBuffer`. Never a `Uint8Array` **view** at a package boundary — `COGInput` has no `Uint8Array` and a view fails late inside tile decode. Internal reads may use views; anything crossing to a renderer is a whole buffer. |
+| Results | Every fetch, tool, plugin and job result normalises to an **ADR-0005 STAC Item**: `id`, `collection`, `bbox`, `properties.datetime`, `properties.processed_by` (`"stac" \| "local" \| "plugin" \| "openeo"`), and `assets[key].href`. |
+| Async | Everything that touches network, wasm or disk is `Promise`-returning and cancel-aware (§7). |
+| Determinism | `ctx` exposes no DOM, no `window`, no `document`, no direct `fetch`. `fetch` is shadowed (§8). |
+| Version | `ctx.v === 1`; `ctx.capabilities` is a stable feature list a script may branch on. |
+
+## 1. Types
+
+```ts
+type BBox = [west: number, south: number, east: number, north: number];
+type LonLat = [lon: number, lat: number];
+
+interface StacItem {
+  type: "Feature";
+  id: string;
+  collection: string;
+  bbox: BBox;
+  geometry: GeoJSONGeometry | null;
+  properties: {
+    datetime: string;                       // ISO 8601
+    processed_by: "stac" | "local" | "plugin" | "openeo";
+    [k: string]: unknown;                   // eo:cloud_cover, gsd, platform, ...
+  };
+  assets: Record<string, { href: string; type?: string; roles?: string[] }>;
+}
+
+interface ItemCollection {
+  type: "FeatureCollection";
+  items: StacItem[];
+  matched: number;                          // server-side total when known
+  next?: string;                            // opaque cursor; pass back to ctx.stac.search
+}
+
+interface CogBytes {
+  data: ArrayBuffer;
+  item: StacItem | null;                    // provenance survives every step
+  bytes: number;                            // for the memory budget in §9
+}
+
+interface RasterHandle {                    // wraps GeoTiffReader; owns wasm memory
+  readonly width: number;
+  readonly height: number;
+  readonly bands: number;
+  readonly epsg: number | undefined;
+  readonly nodata: number | undefined;
+  readonly transform: Float64Array;         // [x0, pxW, 0, y0, 0, -pxH]
+  dispose(): void;
+}
+
+interface RasterWindow {
+  values: Float64Array;                     // row-major, width*height
+  width: number; height: number;
+  transform: Float64Array;                  // geotransform of the window
+  epsg: number | undefined;
+  nodata: number | undefined;
+}
+```
+
+## 2. `ctx.stac` — catalogue access
+
+```ts
+interface StacApi {
+  search(q: {
+    bbox: BBox;
+    datetime?: string;                      // ISO instant or range
+    collections?: string[];                 // default ["sentinel-2-c1-l2a"]
+    limit?: number;                         // default 20, max 100
+    query?: Record<string, unknown>;        // e.g. { "eo:cloud_cover": { lt: 20 } }
+    cursor?: string;
+  }): Promise<ItemCollection>;
+
+  item(id: string, opts?: { collection?: string }): Promise<StacItem>;
+
+  /** The asset URL a raster read should use, signed if the catalogue requires it. */
+  asset(item: StacItem, key: string): Promise<string>;
+}
+```
+
+`asset()` exists because signing is catalogue-specific (Planetary Computer SAS lives 15–45 min) and must never
+be a script's job. It returns a signed URL and refreshes transparently on `403`.
+
+## 3. `ctx.raster` — COG reading
+
+```ts
+interface RasterApi {
+  /** Range-fetch a COG. Whole-file by default; `window` streams only the header + needed tiles. */
+  load(item: StacItem, opts?: {
+    asset?: string;                         // default "visual" | first raster asset
+    window?: BBox;                           // -> CogStream path
+    level?: number;                          // overview index; inferred from window size
+  }): Promise<CogBytes>;
+
+  /** Open in-memory COG bytes. Synchronous underlying call; the wasm handle must be disposed. */
+  open(bytes: CogBytes | ArrayBuffer): RasterHandle;
+
+  /**
+   * Windowed read without materialising the whole file. Uses
+   * `CogStream.tiles_for_window()` + `decode_tile_f64()` under the hood [pinned].
+   */
+  window(bytes: CogBytes | ArrayBuffer, q: {
+    bbox?: BBox;
+    level?: number;
+    size?: number;                           // target longest edge in px; picks the overview
+  }): Promise<RasterWindow>;
+
+  readBand(handle: RasterHandle, band: number): Float64Array;      // [pinned] read_band_f64
+
+  stats(handle: RasterHandle, band?: number): { min: number; max: number; mean: number; valid: number };
+
+  /** Encode a single-band raster as a COG. Synchronous wasm encode. */
+  writeCOG(q: {
+    values: Float64Array;
+    width: number; height: number; bands?: number;
+    epsg: number; transform: Float64Array; nodata?: number;
+    compression?: "deflate" | "lzw" | "none";
+  }): ArrayBuffer;                                                   // [pinned] CogBuilder
+}
+```
+
+Rules the implementation must honour:
+
+- `load()` never opens the whole file when `window` is set: header probe (256 KiB, doubling, cap 8 MiB), then
+  `fetch` with `Range` asserting `206`, then tile fetch per `tiles_for_window`. A `200` reply to a range request
+  is `RangeUnsupported` (§6), not a silent full download.
+- `open()`/`window()` produce handles holding wasm memory; the runner disposes them at script end even if the
+  script forgets (§9).
+- `readBand` is blocking: it returns a plain `Float64Array` copy that survives the handle.
+
+## 4. `ctx.vector`
+
+```ts
+interface VectorApi {
+  load(item: StacItem, opts?: { asset?: string }): Promise<GeoJSONFeatureCollection>;
+  parse(bytes: ArrayBuffer, format?: "geojson" | "arrow" | "binary"): GeoJSONFeatureCollection;
+  bbox(fc: GeoJSONFeatureCollection): BBox;
+  count(fc: GeoJSONFeatureCollection): number;
+}
+```
+
+## 5. `ctx.run` / `ctx.plugin` — the 1063-tool kernel and user WASI modules
+
+```ts
+interface ToolResult {
+  exitCode: number;                          // [pinned] non-zero is NOT an exception
+  stdout: string[];                          // stdout and stderr share one array
+  files: Record<string, ArrayBuffer>;
+  item: StacItem;                            // every produced file, as assets
+}
+
+interface RunApi {
+  listTools(): Promise<{ id: string; summary: string }[]>;
+  /** CLI-style invocation over an in-memory /work: args + named input files. */
+  tool(id: string, opts?: { args?: string[]; input?: Record<string, ArrayBuffer> }): Promise<ToolResult>;
+  /** NDVI as a tool, for parity with the JS path: expression over named bands. */
+  rasterCalculator(q: {
+    expression: string;                      // "('nir' - 'red') / ('nir' + 'red')"
+    inputs: Record<string, ArrayBuffer>;     // { nir: ..., red: ... }
+    output?: string;
+    epsg: number; transform: Float64Array; nodata?: number;
+  }): Promise<CogBytes>;
+}
+
+interface PluginResult {
+  code: number;                              // return of wasi.start(); -1 when it trapped
+  stdout: string[]; stderr: string[];
+  files: Record<string, ArrayBuffer>;
+  trap: string | null;                        // "unreachable", "raised signal 5", ...
+  item: StacItem;
+}
+
+interface PluginApi {
+  /** Run a user-dropped .wasm. Inputs land in /work; outputs are harvested recursively. */
+  run(wasm: ArrayBuffer, opts: {
+    tool: string;                             // argv[1]
+    args?: string[];                          // appended after tool id
+    params?: unknown;                          // written to /work/params.json
+    input?: Record<string, ArrayBuffer>;
+  }): Promise<PluginResult>;
+}
+```
+
+Contract details pinned by #5: the preopen is `fds[3]` named exactly `/work`; `argv = ["plugin", tool, ...args]`;
+`{ debug: false }` is mandatory; inputs are `readonly` and only fail at write time; harvesting walks nested
+directories, so `tiles/15/4779/16383.png` survives; `_start` is synchronous and **cannot be cancelled** — a
+plugin that exceeds its wall-clock budget is killed by terminating the worker (§7).
+
+## 6. `ctx.openeo` — cloud jobs
+
+Shape is fixed here; the backend specifics (CDSE, PKCE, collections) are #6/#7 and fill in behind these types.
+
+```ts
+interface JobHandle {
+  id: string;
+  status(): Promise<"queued" | "running" | "finished" | "error" | "canceled">;
+  logs(): Promise<string[]>;
+  result(): Promise<StacItem>;               // getResultsAsStac(), normalised per ADR-0005
+  cancel(): Promise<void>;
+}
+interface OpenEoApi {
+  connect(): Promise<{ user: string; backend: string }>;   // PKCE; token never exposed to the script
+  collections(): Promise<{ id: string; title: string }[]>;
+  submit(graph: ProcessGraph): Promise<JobHandle>;
+  disconnect(): void;
+}
+```
+
+## 7. Cancellation
+
+```ts
+interface Ctx {
+  checkCancel(): void;                       // throws CancelError if the run was cancelled
+  readonly signal: AbortSignal;              // for libraries that accept one
+}
+```
+
+- `checkCancel()` is called by the **runtime** before every promise resolves into user code, and must be called
+  by scripts inside any loop longer than ~10k iterations or ~50 ms. Documented as a contract, not a suggestion.
+- A cancel throws `CtxError` with `code: "CANCELED"`; partial results already committed via `ctx.map` stay on
+  the map (a cancelled run shows what it finished).
+- Script loops: cooperative, because they run in the worker's own event loop between awaits.
+- WASI plugins: **not** cancellable — `_start` is one synchronous call. The runner enforces a wall-clock budget
+  by `worker.terminate()` and re-initialising the worker (wasm reload included). A cancelled plugin yields
+  `code: -1`, `trap: "terminated"`.
+
+## 8. Sandbox
+
+`fetch`, `XMLHttpRequest`, `WebSocket`, `Worker`, `importScripts` and `eval` are replaced with throwing stubs
+inside the `new Function` scope. This is an **ergonomics** boundary that keeps scripts on `ctx` — explicitly
+not a security boundary, since `Function` constructor escape is possible. Stated in the UI.
+
+## 9. Errors, memory, `log`
+
+```ts
+type CtxErrorCode =
+  | "INVALID_INPUT" | "NOT_FOUND" | "NETWORK" | "RANGE_UNSUPPORTED" | "DECODE"
+  | "TOOL_FAILED" | "PLUGIN_TRAP" | "OPONEO_AUTH" | "QUOTA" | "CANCELED" | "INTERNAL";
+
+class CtxError extends Error {
+  code: CtxErrorCode;
+  cause?: unknown;                            // always populated for package errors
+  hint?: string;                              // one-line actionable text for the UI
+}
+
+interface LogApi {
+  debug(msg: string, data?: unknown): void;
+  info(msg: string, data?: unknown): void;
+  warn(msg: string, data?: unknown): void;
+  error(msg: string, data?: unknown): void;
+  progress(fraction: number, label?: string): void;   // 0..1, throttled to 10 Hz
+}
+```
+
+**Error normalisation is mandatory at the boundary.** `geolibre-wasm` throws bare strings
+(`throw "band 3 out of range (bands=1)"`, `e instanceof Error === false`), as does `browser_wasi_shim`
+(`throw "sockets not supported"`). The runner wraps every package call:
+
+```ts
+function toCtxError(e: unknown, code: CtxErrorCode): CtxError {
+  if (e instanceof CtxError) return e;
+  if (e instanceof Error) return new CtxError(e.message, { code, cause: e });
+  return new CtxError(String(e), { code, cause: e });   // string throw, unchanged text
+}
+```
+
+Mapping: range/`200` → `RANGE_UNSUPPORTED`; TIFF parse → `DECODE`; wasm trap → `PLUGIN_TRAP`;
+`exitCode !== 0` → `TOOL_FAILED` (with `stdout` attached); 401/403 from openEO → `OPONEO_AUTH`;
+storage refusal → `QUOTA`.
+
+**Memory.** No package exposes a cap (`geolibre-wasm` wasm has no declared maximum; wasm32 ceiling is 4 GiB),
+so the runner enforces a budget itself: `ctx.capabilities.memoryBudget` (default 512 MiB) counts live
+`RasterHandle`s and `CogBytes`. Exceeding it throws `CtxError("memory budget exceeded", { code: "QUOTA" })`
+*before* allocating. All handles are disposed at run end; a script may call `handle.dispose()` early.
+
+## 10. Runtime-enforced rules
+
+1. Every `Promise` returned into user code resolves only after `checkCancel()`.
+2. Every return value carries `item` (ADR-0005) so the map and the run history can attribute provenance.
+3. Every bytes-returning call returns `ArrayBuffer`, never a view.
+4. Every package call is wrapped in `toCtxError`; no raw string escapes to the script.
+5. Every wasm handle is disposed at run end, cancelled or not.
+6. The worker is replaced (not reused) after a plugin trap, an OOM, or a `terminate()`.
+
+## 11. Open questions deferred to #11
+
+- Exact worker message protocol (request ids, streaming progress frames, backpressure).
+- Whether `ctx.map` mutations are batched per tick or applied immediately.
+- Type-generation pipeline for `ctx.d.ts` (hand-maintained vs emitted from these declarations).
