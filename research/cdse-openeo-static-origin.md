@@ -1,16 +1,15 @@
 # CDSE openEO from a purely static origin (GitHub Pages)
 
-Scope: can `https://zhu181.github.io/cloud-wasm-gis/` (no backend, no COOP/COEP, no secrets)
-drive the CDSE openEO backend with `@openeo/js-client@2.12.0` + OAuth2 PKCE: submit a Sentinel-2
-L2A batch job, poll it, read the result STAC Item and the signed asset URL?
+Scope: can `https://zhu181.github.io/cloud-wasm-gis/` (no backend, no COOP/COEP, no secrets) drive
+CDSE openEO with `@openeo/js-client@2.12.0` + PKCE: submit a Sentinel-2 L2A batch job, poll it, read
+the result STAC Item and the signed asset URL?
 
 ## Verdict
 
 **Feasible — with two hard caveats.**
 
-Everything up to and including `getResultsAsStac()` is possible from a static origin: the openEO
-API sends `Access-Control-Allow-Origin: *`, the Keycloak token/device endpoints echo the GitHub
-Pages origin, and the client library bundles cleanly under Vite.
+Everything up to and including `getResultsAsStac()` works from a static origin: the openEO API sends
+`Access-Control-Allow-Origin: *`, Keycloak echoes the Pages origin, and the client bundles under Vite.
 
 Biggest single risk: **the OAuth redirect URI is strictly whitelisted and is not shown in
 CDSE's client-registration UI.** The authorize endpoint rejects an unregistered `redirect_uri`
@@ -35,10 +34,10 @@ Package `@openeo/js-client@2.12.0` (Apache-2.0), verified by `npm pack`:
   `@radiantearth/stac-migrate`, `regexp.escape`.
 - `src/openeo.js` is CJS and ends with
   `module.exports = { AbortController, AuthProvider, BasicProvider, Capabilities, Connection, FileTypes, Job, Logs, OidcProvider, OpenEO, Service, UserFile, UserProcess, Builder, BuilderNode, Parameter, Formula }`.
-- `openeo.min.js` is a webpack **UMD** bundle whose externals are `axios` and a **global
-  `Oidc`** (`module.exports=t(require("axios"),require("Oidc"))`); it needs script-tag globals.
-- `src/env.js` picks `./browser` in a browser and injects `Environment.axios`; the `./node`
-  branch is what Vite warns about (externalized `fs`/`url`/`path`/`stream`).
+- `src/env.js` picks `./browser` and injects `Environment.axios`; the `./node` branch is what
+  Vite warns about (externalized `fs`/`url`/`path`/`stream`). `openeo.min.js` is a webpack **UMD**
+  bundle whose externals are `axios` and a **global `Oidc`**
+  (`module.exports=t(require("axios"),require("Oidc"))`); it needs script-tag globals.
 - Import form that actually works with Vite (7.3.8, tested both dev and `vite build`):
   `import { OpenEO, OidcProvider } from '@openeo/js-client';` — Vite's CJS interop resolves the
   named exports (`const OpenEO = __vite__cjsImport0__openeo_jsClient["OpenEO"];`). Build succeeds
@@ -107,8 +106,7 @@ class OidcProvider extends AuthProvider {
 - Web-origin allow-list is enforced for SPA clients: device-auth with the openEO default client
   and `Origin: https://zhu181.github.io` → 403 `{"error":"Invalid origin"}`.
 - Device code + PKCE exists but is **not implemented by the JS client** (`grants` = code,
-  implicit, client_credentials). It is also disabled for `cdse-public`
-  (`unauthorized_client`), and requires `code_challenge_method` when used.
+  implicit, client_credentials), is disabled for `cdse-public`, and needs `code_challenge_method`.
 - Token lifetime: not documented. CDSE docs only say refresh tokens are "long-lived (order of
   weeks or months)"; access-token lifetime must be measured from the `exp` claim on first login,
   so assume minutes (Keycloak realm default) and rely on `oidc-client` refresh handling
@@ -208,19 +206,15 @@ fresh URLs.
    and confirm you get the login page, not `Invalid parameter: redirect_uri`. If rejected, the
    fallback is device-code (needs an origin-allowed client; the JS client does not implement it,
    so hand-roll `auth/device` + token polling and inject via `con.setAuthToken(...)`), or a proxy.
-4. Decide how raster bytes reach the browser. Presigned S3 URLs are not CORS-enabled: either
+4. Decide how raster bytes reach the browser: presigned S3 URLs are not CORS-enabled, so either
    fetch through the backend's `items11/{user_base64}/{secure_key}/...` path on the API host
-   (CORS `*`), or accept that pixels cannot be read cross-origin and only show metadata.
-5. Keep the client id in the app source (it is public); never store a refresh token in
-   `localStorage` on a static origin without thinking about XSS.
+   (CORS `*`), or only show metadata. Keep the public client id in the app source; never park a
+   refresh token in `localStorage` on a static origin without thinking about XSS.
 
 ## Unknowns
 
 - Whether the Dashboard's SPA registration yields a redirect-URI whitelist containing
-  `https://zhu181.github.io/cloud-wasm-gis` (only `allowedWebOrigins`/`supportedFlows` are
-  visible). Unverifiable without an account.
-- Access-token lifetime (undocumented; measure `exp` on the first token), and whether
-  `oidc-client`'s refresh/silent-renew works without `offline_access` on a backend-less SPA.
-- Exact expiry on CDSE result links: the `X-Amz-Expires` value was not observed.
-- Whether the `items11` secure-key path serves the same bytes with CORS, valid long enough
-  for a COG read.
+  `https://zhu181.github.io/cloud-wasm-gis`. Unverifiable without an account.
+- Access-token lifetime (undocumented; measure `exp`), and refresh/silent-renew without `offline_access`.
+- Exact expiry on CDSE result links (the `X-Amz-Expires` value was not observed), and whether the
+  `items11` secure-key path serves the same bytes with CORS, long enough for a COG read.
