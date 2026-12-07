@@ -10,7 +10,7 @@ editor is generated from the declarations below, and the worker implements them 
 |---|---|
 | Coordinates | `[lon, lat]` WGS84 degrees, `BBox = [west, south, east, north]`. Never UTM, never pixel space. |
 | Bytes | `ArrayBuffer`. Never a `Uint8Array` **view** at a package boundary — `COGInput` has no `Uint8Array` and a view fails late inside tile decode. Internal reads may use views; anything crossing to a renderer is a whole buffer. |
-| Results | Every fetch, tool, plugin and job result normalises to an **ADR-0005 STAC Item**: `id`, `collection`, `bbox`, `properties.datetime`, `properties.processed_by` (`"stac" \| "local" \| "plugin"`), and `assets[key].href`. |
+| Results | Every fetch, tool, plugin and job result normalises to an **ADR-0005 STAC Item**: `id`, `collection`, `bbox`, `properties.datetime`, `properties.processed_by` (`"stac" \| "local" \| "plugin" \| "openeo"`), and `assets[key].href`. |
 | Async | Everything that touches network, wasm or disk is `Promise`-returning and cancel-aware (§7). |
 | Determinism | `ctx` exposes no DOM, no `window`, no `document`, no direct `fetch`. `fetch` is shadowed (§8). |
 | Version | `ctx.v === 1`; `ctx.capabilities` is a stable feature list a script may branch on. |
@@ -29,7 +29,7 @@ interface StacItem {
   geometry: GeoJSONGeometry | null;
   properties: {
     datetime: string;                       // ISO 8601
-    processed_by: "stac" | "local" | "plugin";
+    processed_by: "stac" | "local" | "plugin" | "openeo";
     [k: string]: unknown;                   // eo:cloud_cover, gsd, platform, ...
   };
   assets: Record<string, { href: string; type?: string; roles?: string[] }>;
@@ -208,14 +208,31 @@ Contract details pinned by #5: the preopen is `fds[3]` named exactly `/work`; `a
 directories, so `tiles/15/4779/16383.png` survives; `_start` is synchronous and **cannot be cancelled** — a
 plugin that exceeds its wall-clock budget is killed by terminating the worker (§7).
 
-## 6. ~~`ctx.openeo` — cloud jobs~~ — removed (ADR-0010)
+## 6. `ctx.openeo` — cloud jobs (token-in)
 
-Contract v1 has **no cloud namespace**. A static origin cannot obtain a redirect-capable CDSE OAuth client (the
-authorize endpoint answers `Invalid parameter: redirect_uri` because the Dashboard exposes no redirect-URI field),
-the device grant is refused with `unauthorized_client`, and a service-account secret must not ship in a public
-bundle. M3 is now streamed compute in the browser over the same CORS-open COG assets, so `ctx.run` is the only
-execution path and `processed_by` never takes the value `"openeo"`. The dropped shape is in the git history and
-in ADR-0010's rejected-options list.
+Login is not the app's job (ADR-0010): the user runs a device-code grant in a terminal once per session and pastes the
+access token into the page. The runtime holds it in memory, passes it to the API client, and never exposes it to a
+script or to storage. Backend specifics (CDSE collection ids, GTiff results) fill in behind these types.
+
+```ts
+interface JobHandle {
+  id: string;
+  status(): Promise<"queued" | "running" | "finished" | "error" | "canceled">;
+  logs(): Promise<string[]>;
+  result(): Promise<StacItem>;               // getResultsAsStac(), normalised per ADR-0005
+  cancel(): Promise<void>;
+}
+interface OpenEoApi {
+  connect(accessToken: string): Promise<{ user: string; backend: string }>;  // throws OPONEO_AUTH on 401/403
+  collections(): Promise<{ id: string; title: string }[]>;
+  submit(graph: ProcessGraph): Promise<JobHandle>;
+  disconnect(): void;                        // drops the in-memory token
+}
+```
+
+Runtime rules: the token is never written to `localStorage`/`IndexedDB`/the URL; `connect` rejects a token whose `exp`
+is in the past before making a request; a 401/403 mid-job raises `CtxError` with `code: "OPONEO_AUTH"` and the UI
+prompts for a fresh paste rather than retrying silently.
 
 ## 7. Cancellation
 
@@ -246,7 +263,7 @@ not a security boundary, since `Function` constructor escape is possible. Stated
 ```ts
 type CtxErrorCode =
   | "INVALID_INPUT" | "NOT_FOUND" | "NETWORK" | "RANGE_UNSUPPORTED" | "DECODE"
-  | "TOOL_FAILED" | "PLUGIN_TRAP" | "QUOTA" | "CANCELED" | "INTERNAL";
+  | "TOOL_FAILED" | "PLUGIN_TRAP" | "OPONEO_AUTH" | "QUOTA" | "CANCELED" | "INTERNAL";
 
 class CtxError extends Error {
   code: CtxErrorCode;
