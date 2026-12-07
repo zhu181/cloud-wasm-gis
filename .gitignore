@@ -1,3 +1,21 @@
 node_modules/
 dist/
 .scratch/
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Local env and editor noise
+*.local
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
