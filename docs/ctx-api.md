@@ -148,9 +148,19 @@ interface VectorApi {
 }
 ```
 
-## 5. `ctx.run` / `ctx.plugin` — the 1063-tool kernel and user WASI modules
+## 5. `ctx.run` / `ctx.plugin` — a curated kernel surface and user WASI modules
+
+The package publishes 1066 callable ids (1063 WASI-native). v1 exposes **five**. That is a decision, not a default: probing the shipped runner (`research/geolibre-tool-inventory.md`) showed that 421 of 428 raster-output tools make `--output` optional and return `{"exitCode":0, files:{}}` when it is omitted, that in-place tools (`inplace_add`, …) lose their result to the harvest filter at `tools.mjs:180`, and that argv grammar is per-tool and unvalidated. A generic surface over 1066 ids is 1066 ways to get a plausible-looking empty result.
 
 ```ts
+/** The only ids v1 accepts. [pinned] per-tool flags come from the manifests. */
+type V1ToolId =
+  | "raster_calculator"        // band math incl. NDVI -> tiled Deflate f32 COG
+  | "reproject_raster"         // resample/warp into the map CRS
+  | "extract_cog_subset"       // range-subset a remote COG into a COG *file*
+  | "clip_raster_to_polygon"   // AOI clip when the input is a polygon, not a bbox
+  | "raster_summary_stats";    // count/min/max/mean/stdev/sum, no output file needed
+
 interface ToolResult {
   exitCode: number;                          // [pinned] non-zero is NOT an exception
   stdout: string[];                          // stdout and stderr share one array
@@ -159,9 +169,9 @@ interface ToolResult {
 }
 
 interface RunApi {
-  listTools(): Promise<{ id: string; summary: string }[]>;
-  /** CLI-style invocation over an in-memory /work: args + named input files. */
-  tool(id: string, opts?: { args?: string[]; input?: Record<string, ArrayBuffer> }): Promise<ToolResult>;
+  listTools(): Promise<{ id: V1ToolId; summary: string }[]>;   // the allowlist, nothing more
+  /** CLI-style invocation over an in-memory /work. Rejects any id outside V1ToolId with UNSUPPORTED. */
+  tool(id: V1ToolId, opts?: { args?: string[]; input?: Record<string, ArrayBuffer> }): Promise<ToolResult>;
   /** NDVI as a tool, for parity with the JS path: expression over named bands. */
   rasterCalculator(q: {
     expression: string;                      // "('nir' - 'red') / ('nir' + 'red')"
@@ -170,6 +180,9 @@ interface RunApi {
     epsg: number; transform: Float64Array; nodata?: number;
   }): Promise<CogBytes>;
 }
+```
+
+`tool()` is an escape hatch inside the allowlist, not a general bridge. Opening the full suite is a later decision with its own ADR; a script that reaches for an id outside the five gets `UNSUPPORTED` at contract level rather than an empty `files` map at runtime.
 
 interface PluginResult {
   code: number;                              // return of wasi.start(); -1 when it trapped
@@ -290,6 +303,9 @@ so the runner enforces a budget itself: `ctx.capabilities.memoryBudget` (default
 4. Every package call is wrapped in `toCtxError`; no raw string escapes to the script.
 5. Every wasm handle is disposed at run end, cancelled or not.
 6. The worker is replaced (not reused) after a plugin trap, an OOM, or a `terminate()`.
+7. `ctx.run.tool` rejects any id outside `V1ToolId` with `UNSUPPORTED` (#12), and the runner injects an
+   explicit `--output=/work/<id>.tif` when the caller omitted it, then throws `EMPTY_RESULT` if the harvest
+   still yields no file — the silent-success mode of the raw runner is not reachable from scripts.
 
 ## 11. Open questions deferred to #11
 
