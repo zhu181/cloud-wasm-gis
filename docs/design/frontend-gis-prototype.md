@@ -114,7 +114,7 @@ STAC search -> direct COG access -> local WASM analysis -> render results back
 | --- | --- | --- |
 | Map engine | MapLibre GL JS | Same ecosystem as geolibre-wasm; `maplibre-gl-components` turns STAC search + COG/Zarr/vector rendering into off-the-shelf controls |
 | STAC discovery | UI uses `StacSearchControl`, scripts use a thin `ctx.stac` wrapper | Data discovery is map interaction, decoupled from analysis orchestration |
-| Catalogue choice | Element84 Earth Search (CORS-friendly) + Planetary Computer public tier | Neither needs a key; PC asset URLs are SAS-signed in the browser (`/api/sas/v1/sign?href=`, valid 24h, refreshed by `msft:expiry`) |
+| Catalogue choice | Element84 Earth Search (CORS-friendly) + Planetary Computer public tier | Neither needs a key; PC asset URLs are SAS-signed in the browser (`/api/sas/v1/sign?href=`, **valid 15–45 min**, and `msft:expiry` rides on the SAS JSON response, not on the STAC asset) |
 | Local/cloud unified abstraction | Data unit is always STAC-like; `ctx.run` local, `ctx.openeo` cloud; results are STAC Items rendered the same way | A script only swaps the function name; openEO collections are themselves STAC-compliant |
 | Rendering scope | First version: COG + vector only; basemaps only from key-free sources (OSM / OpenFreeMap) | Every extra format is another CORS/rendering boundary; Zarr etc. stay as extension points |
 
@@ -142,7 +142,7 @@ STAC search -> direct COG access -> local WASM analysis -> render results back
 
 | Decision | Conclusion | Rationale / cost |
 | --- | --- | --- |
-| Stack | React + TS + Vite+ (`vp`) | `maplibre-gl-components` has an official React entry; Vite handles wasm/workers |
+| Stack | React + TS + Vite+ (`vp`) | `maplibre-gl-components` has an official React entry, but it wraps only the display controls — **no React wrapper for StacSearch / StacLayer / ZarrLayer / AddVector**, so those mount imperatively in a `useEffect` |
 | Star chain | Draw a bbox -> search STAC for Sentinel-2 -> NDVI -> render back | One pass validates four links: STAC search, direct CORS access, local WASM analysis, result rendering |
 | Supporting validation | (1) a custom plugin `.wasm` running on the same scene; (2) an openEO NDVI batch job compared side by side | Covers sandbox extension and the cloud chain |
 | Success criteria | Zero self-hosted backend / zero key throughout; small data produces a result within 2 seconds; single page, no reload | Hard targets |
@@ -216,12 +216,12 @@ click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
 
 | Component | Fact |
 | --- | --- |
-| `geolibre-wasm` | v1.9.0, MIT, ships TS declarations; two entry points (`.` wasm-bindgen / `./tools` WASI); 1066 tools; single-threaded ~4GiB ceiling; Vite needs `optimizeDeps.exclude` |
+| `geolibre-wasm` | v1.9.0, MIT, ships TS declarations; two entry points over two wasm binaries (`.` 6.5 MiB wasm-bindgen / `./tools` 22.8 MiB WASI CLI, ~29.4 MiB raw, ~10 MiB gz — load `./tools` lazily); **1063 tools**; every raster call is synchronous over whole in-memory bytes, but `CogStream` gives windowed tile reads once the app supplies HTTP range fetching; errors are thrown as raw **strings**, not `Error`s; no memory cap (wasm32 4 GiB); Vite needs `optimizeDeps.exclude` |
 | WASI shim | `@bjorn3/browser_wasi_shim`, pure JS implementation of a subset of `wasi_snapshot_preview1` |
-| `maplibre-gl-components` | v0.33.0, MIT, maintained by opengeos; includes StacSearchControl / StacLayerControl / CogLayerControl (deck.gl COGLayer) / ZarrLayerControl / AddVectorControl; offers a `corsProxy` option |
-| Planetary Computer | SAS signing endpoint needs no key or registration; tokens valid 24h; the STAC metadata API needs no token |
+| `maplibre-gl-components` | v0.33.0, MIT, maintained by opengeos; includes StacSearchControl / StacLayerControl / CogLayerControl (deck.gl COGLayer) / ZarrLayerControl / AddVectorControl; `CogLayerControl` loads `@developmentseed/deck.gl-geotiff` through a dynamic import, so those peers must be installed or the layer throws at runtime; `corsProxy` exists **only** on `AddVectorControl` |
+| Planetary Computer | SAS signing endpoint needs no key or registration; tokens valid **15–45 min**; the STAC metadata API needs no token |
 | `@openeo/js-client` | v2.12.0, supports API 1.x, works in the browser; OIDC standardises `authorization_code+pkce`; the openEO API spec mandates CORS; provides `getResultsAsStac()` |
-| Monaco | Under Vite, `?worker` loads ts.worker for a pure-frontend TS language service; `vite-plugin-monaco-editor` simplifies configuration |
+| Monaco | Under Vite, `?worker` loads ts.worker for a pure-frontend TS language service. The `esm/vs/...` import path breaks on monaco ≥ 0.56 (exports map); use `monaco-editor/language/typescript/ts.worker?worker`. `vite-plugin-monaco-editor` was last published in 2022 — do not depend on it |
 
 ---
 
@@ -230,7 +230,7 @@ click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
 | Risk | Description | Mitigation |
 | --- | --- | --- |
 | WASM memory ceiling | ~4GiB single-threaded; very large imagery will fail | Tile the processing, or go to openEO cloud compute |
-| SAS token expiry | PC tokens expire after 24h | Check `msft:expiry` and re-sign ahead of time |
+| SAS token expiry | PC tokens expire in 15–45 min | Check `msft:expiry` in the SAS JSON and re-sign ahead of time |
 | Catalogue CORS differences | Some STAC catalogues are not CORS-friendly | First version locks Element84 / PC; `corsProxy` as an optional fallback (never self-hosted) |
 | openEO backend differences | Collection ids / band names / result formats differ per backend; not every backend supports COG results | Demo connects to one backend only; treat results as GTiff first |
 | `new Function` security | User code runs in the worker, which still has `fetch` / `importScripts` | Inject only `ctx`; shadow dangerous globals as needed; acceptable for a prototype |
@@ -259,6 +259,9 @@ click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
 - The script sandbox shadows `fetch`, `XMLHttpRequest`, `WebSocket`, `Worker`, `importScripts`, and `eval` inside the `new Function` scope; this is an ergonomics boundary, explicitly not a security boundary.
 - The toolchain is Vite+ (`vp`): scaffolding, dev, build, Vitest, and format/lint/types all go through `vp`; a direct `vite`/`vitest`/`eslint` invocation is a defect (ADR-0008).
 - Acceptance is verified by a Playwright smoke test covering the star chain, plus a manual checklist for the plugin and openEO chains.
+- Every external fact in §6 was re-verified against the shipped packages on 2026-12-07. Corrections: geolibre-wasm ships **1063** tools (not 1066); Planetary Computer SAS tokens live **15–45 minutes** (not 24 h) and `msft:expiry` is not on the STAC asset; `@openeo/js-client` is **CJS/UMD, not ESM**; `maplibre-gl-components`'s React entry omits StacSearch/StacLayer/Zarr/AddVector wrappers; Monaco must be imported via the exports map (`monaco-editor/language/typescript/ts.worker?worker`). Full evidence: `research/tech-facts-verification.md`.
+- `ctx.raster` is pinned by real declarations, not by the original design's guess: `new GeoTiffReader(Uint8Array)` parses a whole file synchronously into `read_band_f64(band)` and friends, while `CogStream(headerPrefix)` + `levels_json()` + `tiles_for_window()` + `decode_tile_f64()` gives windowed tile reads. The library performs **no** network I/O, so HTTP range fetching, the header-probe loop, and the tile mosaic are application code. See #3.
+- The plugin contract holds with five corrections: `{ debug: false }` is mandatory, the preopen must be `fds[3]` named `/work`, argv is `["plugin", toolId, …]`, the exit code is the return value of `wasi.start(instance)`, and `readonly` inputs only fail at write time. Because `_start` is synchronous, a runaway plugin **cannot** be cancelled in-worker — the only stop is `worker.terminate()` and a fresh worker (ADR-0004's cooperative cancel covers scripts, not plugins). No host-side memory cap exists; cap at link time with `--max-memory`. See #5.
 
 ---
 
