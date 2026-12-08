@@ -1,3 +1,4 @@
+/// <reference lib="webworker" />
 // The worker entry (docs/worker-protocol.md §1–§3): one long-lived worker,
 // serial runs (a second run is rejected, not queued), cooperative
 // cancellation, runId-correlated terminal messages, dispose at run end.
@@ -161,8 +162,11 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
 const inWorker =
   typeof self !== "undefined" && typeof (globalThis as { window?: unknown }).window === "undefined";
 if (inWorker) {
-  const scope = self as unknown as { postMessage(msg: unknown): void; onmessage: unknown };
+  const scope = self as unknown as {
+    postMessage(msg: unknown): void;
+    onmessage: ((ev: { data: ToWorker }) => void) | null;
+  };
   const bus = createWorkerBus((msg) => scope.postMessage(msg));
-  scope.onmessage = (ev: MessageEvent<ToWorker>) => bus.handle(ev.data);
+  scope.onmessage = (ev: { data: ToWorker }) => bus.handle(ev.data);
   scope.postMessage({ type: "ready", protocol: 1 });
 }

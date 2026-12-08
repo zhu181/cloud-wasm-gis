@@ -53,7 +53,7 @@ function thinBackend(): Plugin {
           const request = new Request(`http://localhost${req.url}`, {
             method: req.method,
             headers,
-            body,
+            body: body ? Buffer.from(body) : null,
           });
           const response = await backend.fetch(request);
           res.statusCode = response.status;
