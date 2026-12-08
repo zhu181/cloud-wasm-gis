@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CodeEditor } from "./editor/CodeEditor.tsx";
-import { SAMPLE_SCRIPT, SEARCH_SCRIPT, runPrelude } from "./editor/sample.ts";
+import { OPENEO_SCRIPT, SAMPLE_SCRIPT, SEARCH_SCRIPT, runPrelude } from "./editor/sample.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import type { MapLayer } from "./map/layers.ts";
@@ -209,6 +209,14 @@ export default function App() {
             >
               {running ? "Running…" : "Run script"}
             </button>
+            <button
+              type="button"
+              data-testid="load-openeo-sample"
+              disabled={running}
+              onClick={() => setCode(OPENEO_SCRIPT)}
+            >
+              openEO sample
+            </button>
             {runError !== null ? (
               <p className="error" data-testid="run-error" role="alert">
                 {runError}
@@ -226,6 +234,9 @@ export default function App() {
             backend={backend}
             onToken={(token) => {
               tokenRef.current = token;
+              // The worker is where ctx.openeo runs; a fresh worker (after a
+              // plugin timeout) is re-seeded from the client's stored token.
+              workerRef.current?.init(token);
             }}
           />
           {logs.length > 0 ? (

@@ -17,7 +17,9 @@ Layers come in two shapes: an image becomes a PNG painted as a MapLibre image so
 (`ctx.raster.load(...).data` or a plugin output file) go straight to deck.gl's `COGLayer`, which
 tiles them from the file's own georeferencing — deck.gl is loaded lazily, on the first COG layer.
 
-The openEO chain (M3) is not wired yet.
+M3 is in progress: `ctx.openeo` connects with a pasted token (ADR-0010), lists
+collections, and runs an openEO batch job on CDSE — `submit`, then `status`/`logs`/`result`/`cancel` on the
+handle. Result rasters are not fetched yet.
 
 ## Commands
 

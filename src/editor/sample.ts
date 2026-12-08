@@ -37,6 +37,55 @@ ctx.log.info(\`NDVI \${red.width}×\${red.height} → \${layerId}\`);
 return scene;
 `;
 
+/** M3 sample: an openEO NDVI job over the drawn AOI on CDSE. Paste a token in
+ *  the login panel first; the batch job runs server-side and the result item's
+ *  assets are presigned URLs. */
+export const OPENEO_SCRIPT = `// openEO batch job on CDSE (needs a pasted token).
+const { user, backend } = await ctx.openeo.connect();
+ctx.log.info(\`connected as \${user} on \${backend}\`);
+
+const job = await ctx.openeo.submit({
+  title: "NDVI over the drawn AOI",
+  process_graph: {
+    load: {
+      process_id: "load_collection",
+      arguments: {
+        id: "SENTINEL2_L2A",
+        spatial_extent: { west: AOI[0], south: AOI[1], east: AOI[2], north: AOI[3] },
+        temporal_extent: ["2025-06-01", "2025-06-15"],
+        bands: ["B04", "B08"],
+      },
+    },
+    ndvi: {
+      process_id: "ndvi",
+      arguments: { data: { from_node: "load" }, red: "B04", nir: "B08" },
+    },
+    save: {
+      process_id: "save_result",
+      arguments: { data: { from_node: "ndvi" }, format: "GTiff" },
+      result: true,
+    },
+  },
+});
+ctx.log.info(\`job \${job.id}: \${await job.status()}\`);
+
+let status = await job.status();
+while (status === "queued" || status === "running") {
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  ctx.checkCancel();
+  status = await job.status();
+  ctx.log.info(\`job \${job.id}: \${status}\`);
+}
+if (status !== "finished") {
+  ctx.log.error((await job.logs()).slice(-5).join("\\n"));
+  throw new Error(\`job \${job.id} ended \${status}\`);
+}
+
+const result = await job.result();
+ctx.log.info(\`result: \${Object.keys(result.assets).join(", ")}\`);
+return result;
+`;
+
 /** The search the app runs itself when a bbox is drawn, so results show up
  *  without the user pressing Run (tests/star-chain.spec.ts stage 1). */
 export const SEARCH_SCRIPT = `const scenes = await ctx.stac.search({

@@ -45,7 +45,9 @@ test("ctx.raster.load → ctx.map.addLayer(cog) paints a deck.gl layer", async (
   await setScript(
     page,
     'const scenes = await ctx.stac.search({ bbox: AOI, datetime: "2024-01-01/2024-12-31", limit: 6 }); ' +
-      "const scene = scenes.items.find((item) => item.id === SELECTED_ITEM_ID) ?? scenes.items[0]; " +
+      // The clicked scene may ship no SCL asset (a few S2 tiles do not); the
+      // test needs one that does, otherwise the run fails on a NOT_FOUND.
+      "const scene = scenes.items.find((item) => item.assets.scl) ?? scenes.items[0]; " +
       'ctx.log.info("load " + scene.id); ' +
       'const cog = await ctx.raster.load(scene, { asset: "scl" }); ' +
       'ctx.log.info("bytes " + cog.bytes); ' +

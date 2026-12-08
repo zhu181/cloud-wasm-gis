@@ -65,8 +65,9 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
   /** Plugins uploaded from the page, kept for this worker's lifetime
    *  (worker-protocol §2 `plugin`). */
   const plugins = new Map<string, ArrayBuffer>();
-  // openEO token handling (init/openEOConnect payload storage) arrives with
-  // the openEO client slice; this slice only accepts the handshake messages.
+  /** The pasted openEO token (ADR-0010): kept here, handed to each run's ctx,
+   *  never posted, logged or returned to a script. */
+  let accessToken: string | null = null;
 
   const finish = (run: ActiveRun, msg: FromWorker): void => {
     if (active !== run) return; // defensive: terminal message already sent
@@ -87,6 +88,7 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
           run.layerAcks.set(layerRequestId, resolve);
         },
         plugins,
+        accessToken,
       });
       const script = compileScript(code);
       const value = await script(ctx);
@@ -123,14 +125,15 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
     handle(msg) {
       switch (msg.type) {
         case "init":
-          // Token storage arrives with the openEO client slice.
+          accessToken = msg.accessToken;
           break;
         case "plugin":
           plugins.set(msg.name, msg.wasm);
           break;
         case "openEOConnect":
+          accessToken = msg.token;
           // Script-independent token refresh resolves as an empty result
-          // (docs/worker-protocol.md §2); the openEO client is a later slice.
+          // (docs/worker-protocol.md §2).
           post({
             type: "result",
             runId: msg.runId,

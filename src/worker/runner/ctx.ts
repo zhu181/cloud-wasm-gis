@@ -10,6 +10,7 @@ import { createRunApi } from "./kernel.ts";
 import { createLogApi } from "./log.ts";
 import { createPluginApi } from "./plugin-api.ts";
 import { cogLayerPayload, pngLayerPayload } from "./map.ts";
+import { createOpenEoApi } from "./openeo.ts";
 import { createRasterApi } from "./raster.ts";
 import { createStacApi } from "./stac.ts";
 
@@ -27,6 +28,9 @@ export interface CtxRunHooks {
   registerLayerAck: (layerRequestId: string, resolve: (layerId: string) => void) => void;
   /** Plugins uploaded this session, by name (worker-protocol §2 `plugin`). */
   plugins?: ReadonlyMap<string, ArrayBuffer>;
+  /** The pasted openEO token, when the page has one (ADR-0010). Read-only from
+   *  the script's side: `ctx.openeo.connect()` uses it, nothing returns it. */
+  accessToken?: string | null;
 }
 
 /** Provenance item for a locally rendered layer (ADR-0005: every layer carries
@@ -141,6 +145,7 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
     stac: createStacApi({ checkCancel, log, signal }),
     raster: createRasterApi({ checkCancel, log, signal, memoryBudget: DEFAULT_MEMORY_BUDGET }),
     map,
+    openeo: createOpenEoApi({ getToken: () => hooks.accessToken ?? null, checkCancel }),
   };
   return ctx;
 }

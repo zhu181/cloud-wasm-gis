@@ -223,6 +223,33 @@ interface PluginApi {
   ): Promise<PluginResult>;
 }
 
+/** The openEO batch-job request body, verbatim: `POST /jobs` takes this. */
+interface ProcessGraph {
+  process_graph: Record<
+    string,
+    { process_id: string; arguments: Record<string, unknown>; result?: boolean }
+  >;
+  title?: string;
+}
+
+interface JobHandle {
+  readonly id: string;
+  status(): Promise<"queued" | "running" | "finished" | "error" | "canceled">;
+  logs(): Promise<string[]>;
+  result(): Promise<StacItem>; // processed_by "openeo"; assets are presigned URLs
+  cancel(): Promise<void>;
+}
+
+interface OpenEoApi {
+  /** Token-in (ADR-0010). The token comes from the page's login panel; passing
+   *  one here overrides it for this session. Never returned, never logged. */
+  connect(accessToken?: string): Promise<{ user: string; backend: string }>;
+  collections(): Promise<{ id: string; title: string }[]>;
+  /** Create and start a batch job on the backend; poll the handle for progress. */
+  submit(graph: ProcessGraph): Promise<JobHandle>;
+  disconnect(): void;
+}
+
 interface Ctx {
   readonly v: 1;
   readonly capabilities: { memoryBudget: number; stac: string; raster: string[] };
@@ -236,6 +263,7 @@ interface Ctx {
   readonly map: MapApi;
   readonly run: RunApi;
   readonly plugin: PluginApi;
+  readonly openeo: OpenEoApi;
 }
 
 declare global {
@@ -251,11 +279,14 @@ export type {
   CtxErrorCode,
   GeoJSONGeometry,
   ItemCollection,
+  JobHandle,
   LogApi,
   MapApi,
   MapImage,
+  OpenEoApi,
   PluginApi,
   PluginResult,
+  ProcessGraph,
   RasterApi,
   RasterWindow,
   RunApi,

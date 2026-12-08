@@ -318,16 +318,41 @@ interface JobHandle {
   cancel(): Promise<void>;
 }
 interface OpenEoApi {
-  connect(accessToken: string): Promise<{ user: string; backend: string }>;  // throws OPONEO_AUTH on 401/403
+  connect(accessToken?: string): Promise<{ user: string; backend: string }>;  // throws OPONEO_AUTH on 401/403
   collections(): Promise<{ id: string; title: string }[]>;
   submit(graph: ProcessGraph): Promise<JobHandle>;
   disconnect(): void;                        // drops the in-memory token
 }
+
+/** The openEO batch-job request body, sent verbatim as `POST /jobs`. */
+interface ProcessGraph {
+  process_graph: Record<
+    string,
+    { process_id: string; arguments: Record<string, unknown>; result?: boolean }
+  >;
+  title?: string;
+}
 ```
+
+`connect`'s parameter is optional: with no argument it uses the token the login panel pasted, which is what
+keeps the credential out of the script's reach (§6's own rule — a required parameter would force the script to
+hold it). Passing a token overrides the session for that run, e.g. a throwaway one pasted into a script.
+`submit` posts `{ title, ...graph }`, reads the job id from `OpenEO-Identifier` (body `id`/`job_id` as the
+fallback), then starts it with `POST /jobs/{id}/results` — openEO creates and starts in two calls.
 
 Runtime rules: the token is never written to `localStorage`/`IndexedDB`/the URL; `connect` rejects a token whose `exp`
 is in the past before making a request; a 401/403 mid-job raises `CtxError` with `code: "OPONEO_AUTH"` and the UI
 prompts for a fresh paste rather than retrying silently.
+
+**Status (M3 slice 1): implemented** in `src/worker/runner/openeo.ts`, against
+`https://openeo.dataspace.copernicus.eu`. The token travels main → worker on the `init` / `openEOConnect`
+messages (worker-protocol §2), lives in the worker's `accessToken`, and reaches the API client as a bearer
+header; a 401/403 clears the session so the next call asks for a fresh paste. `status()` maps CDSE's
+transient states (`created`, `posting`) onto the contract's five and throws `INTERNAL` on an unknown one;
+`result()` refuses to read before `finished` (`INVALID_INPUT`), prefers the canonical STAC item behind the
+results `rel="item"` link, and falls back to the legacy `{ assets, links }` shape — both normalised to
+`processed_by: "openeo"` with presigned hrefs untouched. Results are metadata here; fetching their bytes is
+the next slice (`research/cdse-result-bytes.md`: whole-file GET works, Range needs the proxy).
 
 ## 7. Cancellation
 
