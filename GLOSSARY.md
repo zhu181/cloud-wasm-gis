@@ -1,6 +1,6 @@
 # cloud-wasm-gis
 
-A browser-only GIS prototype: STAC search, direct COG access, local WASM analysis, and openEO cloud analysis, all in one static page with no backend and no API key.
+A browser-only GIS prototype: STAC search, direct COG access, local WASM analysis, and openEO cloud analysis, all in one static page with no *required* backend and no API key (ADR-0011 defines an optional thin backend accelerator).
 
 ## Language
 
@@ -39,6 +39,10 @@ _Avoid_: record, feature, asset (an asset is a file inside an Item)
 **COG**:
 Cloud-optimised GeoTIFF, the first version's raster format in and out.
 _Avoid_: tif, GeoTIFF (when the layout matters)
+
+**Thin backend**:
+The optional accelerator from ADR-0011 (#16): an authorless S3-family byte proxy and a stateless device-flow broker behind same-origin `/api/*`, Workers-shaped and discovered via runtime `config.json`. Never required; its absence is a tested path; it unlocks no browser OAuth on CDSE.
+_Avoid_: server, API gateway, sidecar (implies required)
 
 **Signed asset URL**:
 A Planetary Computer asset URL carrying a time-limited SAS token from the signing endpoint, refreshed against `msft:expiry`.
