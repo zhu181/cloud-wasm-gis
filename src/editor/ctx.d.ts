@@ -1,0 +1,144 @@
+// Hand-maintained script-facing declarations for the ctx runtime
+// (docs/worker-protocol.md §4; contract: docs/ctx-api.md, pinned v1).
+// v1 subset — grows with each milestone.
+//
+// Injected into Monaco via addExtraLib on both language defaults
+// (editor/monaco.ts) and imported type-only by worker/runner/ctx.ts, so the
+// completion surface the editor shows and the implementation surface the
+// worker enforces are checked against one file. A drift-guard test
+// (tests/ctx-types.test.ts) pins this file to docs/ctx-api.md wording.
+
+type BBox = [west: number, south: number, east: number, north: number];
+
+interface GeoJSONGeometry {
+  type:
+    | "Point"
+    | "LineString"
+    | "Polygon"
+    | "MultiPoint"
+    | "MultiLineString"
+    | "MultiPolygon"
+    | "GeometryCollection";
+  coordinates?: unknown;
+  geometries?: unknown;
+}
+
+interface StacItem {
+  type: "Feature";
+  id: string;
+  collection: string;
+  bbox: BBox;
+  geometry: GeoJSONGeometry | null;
+  properties: {
+    datetime: string; // ISO 8601
+    processed_by: "stac" | "local" | "plugin" | "openeo";
+    [key: string]: unknown; // eo:cloud_cover, gsd, platform, ...
+  };
+  assets: Record<string, { href: string; type?: string; roles?: string[] }>;
+}
+
+interface ItemCollection {
+  type: "FeatureCollection";
+  items: StacItem[];
+  matched: number; // server-side total when known
+  next?: string; // opaque cursor; pass back to ctx.stac.search
+}
+
+interface CogBytes {
+  data: ArrayBuffer;
+  item: StacItem | null; // provenance survives every step
+  bytes: number; // for the memory budget
+}
+
+interface RasterWindow {
+  values: Float64Array; // row-major, width*height
+  width: number;
+  height: number;
+  transform: Float64Array; // [x0, pxW, skewX, y0, skewY, -pxH] — the window's geotransform
+  epsg: number | undefined;
+  nodata: number | undefined;
+}
+
+type CtxErrorCode =
+  | "INVALID_INPUT"
+  | "NOT_FOUND"
+  | "NETWORK"
+  | "RANGE_UNSUPPORTED"
+  | "DECODE"
+  | "TOOL_FAILED"
+  | "PLUGIN_TRAP"
+  | "OPONEO_AUTH"
+  | "QUOTA"
+  | "CANCELED"
+  | "INTERNAL";
+
+class CtxError extends Error {
+  code: CtxErrorCode;
+  hint?: string; // one-line actionable text for the UI
+  cause?: unknown;
+}
+
+interface LogApi {
+  debug(msg: string, data?: unknown): void;
+  info(msg: string, data?: unknown): void;
+  warn(msg: string, data?: unknown): void;
+  error(msg: string, data?: unknown): void;
+  progress(fraction: number, label?: string): void; // 0..1, throttled to 10 Hz
+}
+
+interface StacApi {
+  search(q: {
+    bbox: BBox;
+    datetime?: string; // ISO instant or range
+    collections?: string[];
+    limit?: number; // default 20, max 100
+    query?: Record<string, unknown>; // e.g. { "eo:cloud_cover": { lt: 20 } }
+    cursor?: string;
+  }): Promise<ItemCollection>;
+}
+
+interface RasterApi {
+  /** The primary read path. Given an item, streams header + needed tiles
+   *  only; given bytes, decodes in place. */
+  window(
+    source: StacItem | CogBytes | ArrayBuffer,
+    q: {
+      asset?: string; // item path only; default "visual" | first raster asset
+      bbox?: BBox; // WGS84; reprojected to the raster CRS internally
+      level?: number; // overview index; inferred from window size
+      size?: number; // target longest edge in px; picks the overview
+    },
+  ): Promise<RasterWindow>;
+}
+
+interface Ctx {
+  readonly v: 1;
+  readonly capabilities: { memoryBudget: number; stac: string; raster: string[] };
+  /** AbortSignal for libraries that accept one; aborted when the run is cancelled. */
+  readonly signal: AbortSignal;
+  /** Throws CtxError "CANCELED" if the run was cancelled. */
+  checkCancel(): void;
+  readonly log: LogApi;
+  readonly stac: StacApi;
+  readonly raster: RasterApi;
+}
+
+declare global {
+  // The script runtime injects this; scripts use it directly.
+  var ctx: Ctx;
+}
+
+export type {
+  BBox,
+  CogBytes,
+  Ctx,
+  CtxError,
+  CtxErrorCode,
+  GeoJSONGeometry,
+  ItemCollection,
+  LogApi,
+  RasterApi,
+  RasterWindow,
+  StacApi,
+  StacItem,
+};

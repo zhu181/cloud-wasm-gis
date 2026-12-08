@@ -1,0 +1,232 @@
+// Protocol contract tests (docs/worker-protocol.md §2): message shapes,
+// transferability, and the serial-run/cancel behaviour of the worker bus.
+import { describe, expect, it, vi } from "vite-plus/test";
+import { createWorkerBus, resultItem } from "../src/worker/script-worker.ts";
+import {
+  collectBuffers,
+  type FromWorker,
+  type LayerPayload,
+  type StacItem,
+  type ToWorker,
+} from "../src/worker/protocol.ts";
+
+function stacItem(): StacItem {
+  return {
+    type: "Feature",
+    id: "S2_TEST",
+    collection: "sentinel-2-l2a",
+    bbox: [0, 0, 1, 1],
+    geometry: null,
+    properties: { datetime: "2024-07-01T00:00:00Z", processed_by: "stac" },
+    assets: {},
+  };
+}
+
+describe("protocol message union (worker-protocol.md §2)", () => {
+  it("accepts every ToWorker shape", () => {
+    const messages: ToWorker[] = [
+      { type: "init", accessToken: null },
+      { type: "init", accessToken: "tok" },
+      { type: "openEOConnect", runId: "r1", token: "tok" },
+      { type: "run", runId: "r1", code: "1" },
+      { type: "cancel", runId: "r1" },
+      { type: "layerAdded", runId: "r1", layerRequestId: "L1", layerId: "lyr_1" },
+    ];
+    expect(messages).toHaveLength(6);
+  });
+
+  it("accepts every FromWorker shape", () => {
+    const cogPayload: LayerPayload = { kind: "cog", bytes: new ArrayBuffer(8) };
+    const messages: FromWorker[] = [
+      { type: "ready", protocol: 1 },
+      { type: "progress", runId: "r1", fraction: 0.5 },
+      { type: "progress", runId: "r1", fraction: 0.5, label: "search" },
+      { type: "log", runId: "r1", level: "info", message: "hi" },
+      { type: "log", runId: "r1", level: "warn", message: "hi", data: { a: 1 } },
+      {
+        type: "layer",
+        runId: "r1",
+        layerRequestId: "L1",
+        payload: cogPayload,
+        item: stacItem(),
+        name: "NDVI",
+      },
+      {
+        type: "layer",
+        runId: "r1",
+        layerRequestId: "L1",
+        payload: { kind: "geojson", fc: { type: "FeatureCollection", features: [] } },
+        item: stacItem(),
+        name: "aoi",
+        style: {},
+      },
+      { type: "result", runId: "r1", item: stacItem(), stdout: [], durationMs: 1 },
+      { type: "error", runId: "r1", error: { code: "INTERNAL", message: "x" } },
+      {
+        type: "error",
+        runId: "r1",
+        error: { code: "NETWORK", message: "x", hint: "y", cause: "z" },
+      },
+    ];
+    expect(messages).toHaveLength(10);
+  });
+});
+
+describe("collectBuffers (transferability)", () => {
+  it("lists every ArrayBuffer reachable from a layer message", () => {
+    const bytes = new ArrayBuffer(4);
+    const msg: FromWorker = {
+      type: "layer",
+      runId: "r1",
+      layerRequestId: "L1",
+      payload: { kind: "cog", bytes },
+      item: stacItem(),
+      name: "NDVI",
+    };
+    expect(collectBuffers(msg)).toEqual([bytes]);
+    const png = new ArrayBuffer(4);
+    const pngMsg: FromWorker = {
+      type: "layer",
+      runId: "r1",
+      layerRequestId: "L1",
+      payload: { kind: "png", png, bbox: [0, 0, 1, 1] },
+      item: stacItem(),
+      name: "NDVI",
+    };
+    expect(collectBuffers(pngMsg)).toEqual([png]);
+  });
+
+  it("returns nothing for clone-only messages", () => {
+    expect(collectBuffers({ type: "progress", runId: "r1", fraction: 0.1 })).toEqual([]);
+    expect(
+      collectBuffers({
+        type: "result",
+        runId: "r1",
+        item: stacItem(),
+        stdout: ["a"],
+        durationMs: 3,
+      }),
+    ).toEqual([]);
+    expect(
+      collectBuffers({ type: "error", runId: "r1", error: { code: "DECODE", message: "x" } }),
+    ).toEqual([]);
+  });
+
+  it("never lets a typed-array view cross the boundary", () => {
+    const view = new Float64Array(4);
+    const bad = {
+      type: "layer",
+      runId: "r1",
+      layerRequestId: "L1",
+      payload: { kind: "cog", bytes: view },
+      item: stacItem(),
+      name: "NDVI",
+    } as unknown as FromWorker;
+    expect(() => collectBuffers(bad)).toThrow(/typed-array view/);
+    const dataView = { data: new DataView(new ArrayBuffer(8)) };
+    expect(() => collectBuffers(dataView)).toThrow(/typed-array view/);
+  });
+});
+
+describe("worker bus (serial runs, cancel, terminal messages)", () => {
+  it("rejects a second run while one is active", () => {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((m) => out.push(m));
+    bus.handle({ type: "run", runId: "a", code: "await new Promise(() => {});" });
+    bus.handle({ type: "run", runId: "b", code: "1" });
+    expect(out).toEqual([
+      {
+        type: "error",
+        runId: "b",
+        error: {
+          code: "INTERNAL",
+          message: "a run is already active",
+          hint: "a run is already active",
+        },
+      },
+    ]);
+  });
+
+  it("cancels cooperatively and reports CANCELED", async () => {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((m) => out.push(m));
+    bus.handle({
+      type: "run",
+      runId: "a",
+      code: "while (true) { ctx.checkCancel(); await new Promise((r) => setTimeout(r, 1)); }",
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    bus.handle({ type: "cancel", runId: "a" });
+    await vi.waitFor(() => {
+      expect(
+        out.some((m) => m.type === "error" && m.runId === "a" && m.error.code === "CANCELED"),
+      ).toBe(true);
+    });
+  });
+
+  it("reports results with a normalised item", async () => {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((m) => out.push(m));
+    bus.handle({ type: "run", runId: "a", code: "ctx.log.info('hello'); 42" });
+    await vi.waitFor(() =>
+      expect(out.some((m) => m.type === "result" && m.runId === "a")).toBe(true),
+    );
+    const result = out.find((m) => m.type === "result")! as Extract<FromWorker, { type: "result" }>;
+    expect(result.item.id).toBe("run-a");
+    expect(result.item.properties.processed_by).toBe("local");
+    expect(result.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("normalises an already-shaped STAC item unchanged", () => {
+    const item = stacItem();
+    expect(resultItem("r1", item)).toBe(item);
+  });
+
+  it("maps script throws through toCtxError", async () => {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((m) => out.push(m));
+    bus.handle({ type: "run", runId: "a", code: "throw new Error('boom')" });
+    await vi.waitFor(() =>
+      expect(out.some((m) => m.type === "error" && m.runId === "a")).toBe(true),
+    );
+    const error = out.find((m) => m.type === "error")! as Extract<FromWorker, { type: "error" }>;
+    expect(error.error.code).toBe("INTERNAL");
+    expect(error.error.message).toBe("boom");
+  });
+
+  it("sandbox blocks fetch and eval with a pointing error", async () => {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((m) => out.push(m));
+    bus.handle({ type: "run", runId: "a", code: "fetch('https://example.com')" });
+    await vi.waitFor(() =>
+      expect(out.some((m) => m.type === "error" && m.runId === "a")).toBe(true),
+    );
+    const error = out.find((m) => m.type === "error")! as Extract<FromWorker, { type: "error" }>;
+    expect(error.error.message).toContain("not available in ctx scripts");
+  });
+
+  it("openEOConnect resolves as an empty result", () => {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((m) => out.push(m));
+    bus.handle({ type: "openEOConnect", runId: "a", token: "tok" });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      type: "result",
+      runId: "a",
+      item: { properties: { processed_by: "openeo" } },
+    });
+  });
+
+  it("accepts a run after the previous one terminated", async () => {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((m) => out.push(m));
+    bus.handle({ type: "run", runId: "a", code: "1" });
+    await vi.waitFor(() =>
+      expect(out.some((m) => m.type === "result" && m.runId === "a")).toBe(true),
+    );
+    bus.handle({ type: "run", runId: "b", code: "2" });
+    await vi.waitFor(() =>
+      expect(out.some((m) => m.type === "result" && m.runId === "b")).toBe(true),
+    );
+  });
+});
