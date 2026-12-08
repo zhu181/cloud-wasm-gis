@@ -351,8 +351,27 @@ header; a 401/403 clears the session so the next call asks for a fresh paste. `s
 transient states (`created`, `posting`) onto the contract's five and throws `INTERNAL` on an unknown one;
 `result()` refuses to read before `finished` (`INVALID_INPUT`), prefers the canonical STAC item behind the
 results `rel="item"` link, and falls back to the legacy `{ assets, links }` shape — both normalised to
-`processed_by: "openeo"` with presigned hrefs untouched. Results are metadata here; fetching their bytes is
-the next slice (`research/cdse-result-bytes.md`: whole-file GET works, Range needs the proxy).
+`processed_by: "openeo"` with presigned hrefs untouched. Result bytes have a documented route (§6b).
+
+### 6b. Result bytes — what a script can do with them
+
+`research/cdse-result-bytes.md` settled this against a live job: a presigned S3 result asset answers a plain
+`GET` with `Access-Control-Allow-Origin: *`, but a `Range` request preflights into a `404` (Range is not
+CORS-safelisted), and the openEO API host serves metadata only. So the two-step chain is the supported one:
+
+```js
+const item = await job.result();                                  // presigned hrefs, untouched
+const raw = await ctx.raster.load(item, { asset: "openEO_2025-06-03Z.tif" });  // whole file
+const win = await ctx.raster.window(raw, { bbox: AOI, size: 512 });            // decode + window
+await ctx.map.addLayer("openEO NDVI", { values: win.values, width: win.width, height: win.height },
+  { bbox: win.bbox, palette: "ndvi" });
+```
+
+- `ctx.raster.window(item, …)` on a result asset is **not** the path: `window()` requires `206` and raises
+  `RANGE_UNSUPPORTED` on the blocked preflight instead of silently downloading the whole file (§3).
+- The result is a plain GTiff, not a COG, so it cannot go to the deck.gl path: values → PNG layer (§3b).
+- A windowed read of results needs the optional thin backend's `/api/fetch` range proxy
+  (`docs/thin-backend.md`, ADR-0011). Scripts that must stay backend-free use the whole-file path above.
 
 ## 7. Cancellation
 

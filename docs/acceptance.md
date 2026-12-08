@@ -155,9 +155,12 @@ a user step**. ADR-0011's backend-absent path is an explicit item below.
    *Expect:* `ctx.openeo.connect` succeeds and shows user + backend.
 2. **Expired-token guard.** Paste an already-expired token. *Expect:* refused
    up front from the JWT `exp` — no request is made.
-3. **Batch job.** Run an openEO NDVI script over the same scene
+3. **Batch job.** Run the editor's "openEO sample" script over the same scene
    (`load_collection` → ndvi → `save_result("GTiff")`), monitor via
-   `JobHandle.status()`/`logs()`, then load the result via `getResultsAsStac()`.
+   `JobHandle.status()`/`logs()`, then read the result — `job.result()` gives the
+   STAC Item, `ctx.raster.load(result)` the bytes, `ctx.raster.window(bytes, …)`
+   the window and `ctx.map.addLayer` the layer (docs/ctx-api.md §6b; the Range
+   request is CORS-blocked, so the whole-file path is the supported one).
    *Expect:* the result arrives as a STAC Item (provenance `openeo`) and is
    rendered next to the local star-chain result, side by side.
 4. **Token lifecycle.** Inspect DevTools (Application → Storage, and the URL).

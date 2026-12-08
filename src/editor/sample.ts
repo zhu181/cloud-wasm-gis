@@ -82,7 +82,19 @@ if (status !== "finished") {
 }
 
 const result = await job.result();
-ctx.log.info(\`result: \${Object.keys(result.assets).join(", ")}\`);
+const asset = Object.keys(result.assets)[0];
+ctx.log.info(\`result: \${asset}\`);
+
+// Result assets are presigned S3 URLs: a Range request is refused by CORS
+// (research/cdse-result-bytes.md), so read the file whole and window the bytes.
+// A GTiff result is not a COG, which is why this goes values -> PNG layer.
+const raw = await ctx.raster.load(result, { asset });
+const win = await ctx.raster.window(raw, { bbox: AOI, size: 512 });
+await ctx.map.addLayer(
+  \`openEO NDVI \${asset}\`,
+  { values: win.values, width: win.width, height: win.height },
+  { bbox: win.bbox, palette: "ndvi" },
+);
 return result;
 `;
 
