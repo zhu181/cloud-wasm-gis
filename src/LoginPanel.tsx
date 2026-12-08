@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BackendConfig } from "./backend-config.ts";
+import { isTokenExpired, normalizePastedToken } from "./token.ts";
 
 // Login panel — ADR-0010 (paste box, always available) + ADR-0011 (broker button
 // when a backend is configured). The token lands in the parent's memory and is
@@ -60,9 +61,19 @@ export function LoginPanel({ backend, onToken }: Props) {
   }, [backend, onToken]);
 
   const usePastedToken = useCallback(() => {
-    const token = pasted.trim();
+    const token = normalizePastedToken(pasted);
     if (token === "") return;
     setPasted("");
+    // Refuse an already-expired token up front (runbook step 4) rather than
+    // letting the first request fail with an opaque 401.
+    if (isTokenExpired(token)) {
+      setState({
+        phase: "error",
+        message:
+          "That token is already expired. Re-run the device-flow command and paste the new one.",
+      });
+      return;
+    }
     setState({ phase: "connected", via: "paste" });
     onToken(token);
   }, [pasted, onToken]);
@@ -103,8 +114,15 @@ export function LoginPanel({ backend, onToken }: Props) {
       <details>
         <summary>Paste a token instead</summary>
         <p>
-          Run the device-flow command from <code>docs/adr/0010</code>'s runbook in a terminal and
-          paste the access token here. It is held in memory only.
+          Run the device-flow commands from{" "}
+          <a
+            href="https://github.com/zhu181/cloud-wasm-gis/blob/main/docs/openeo-device-login.md"
+            target="_blank"
+            rel="noreferrer"
+          >
+            the runbook
+          </a>{" "}
+          in a terminal and paste the access token here. It is held in memory only.
         </p>
         <label>
           Access token{" "}
