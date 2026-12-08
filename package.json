@@ -13,7 +13,9 @@
     "test": "vp test run",
     "pretest": "node scripts/vendor-wasm.mjs",
     "test:e2e": "vp exec playwright test",
-    "vendor:wasm": "node scripts/vendor-wasm.mjs"
+    "vendor:wasm": "node scripts/vendor-wasm.mjs",
+    "postinstall": "node scripts/vendor-wasm.mjs",
+    "precheck": "node scripts/vendor-wasm.mjs"
   },
   "dependencies": {
     "@cogeotiff/core": "9.5.0",
