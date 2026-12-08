@@ -316,6 +316,8 @@ so the runner enforces a budget itself: `ctx.capabilities.memoryBudget` (default
 
 ## 11. Open questions deferred to #11
 
-- Exact worker message protocol (request ids, streaming progress frames, backpressure).
-- Whether `ctx.map` mutations are batched per tick or applied immediately.
-- Type-generation pipeline for `ctx.d.ts` (hand-maintained vs emitted from these declarations).
+Resolved in `docs/worker-protocol.md` (the source of truth for these items; this section only points there):
+
+- Exact worker message protocol (request ids, streaming progress frames, backpressure) → `docs/worker-protocol.md` §2 (message union in `src/worker/protocol.ts`; serial runs, 10 Hz progress, no extra streaming frames; transferability rules).
+- Whether `ctx.map` mutations are batched per tick or applied immediately → `docs/worker-protocol.md` §2 (not batched; each `addLayer` emits its `layer` message immediately).
+- Type-generation pipeline for `ctx.d.ts` (hand-maintained vs emitted from these declarations) → `docs/worker-protocol.md` §4 (hand-maintained at `src/editor/ctx.d.ts`, injected into Monaco via `addExtraLib`, guarded by a drift test).
