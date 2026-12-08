@@ -241,3 +241,49 @@ Cheapest working display format: **RGBA PNG**.
 7. **Signed-URL expiry vs a resident worker's cache.** A COG cached in the worker outlives the signed URL, so
    any late range fetch needs re-signing. Untested against Element84; the repo's
    `research/tech-facts-verification.md` documents 15–45 min SAS lifetimes for Planetary Computer.
+
+## Spike results (#10, 2026-12-08)
+
+Throwaway spike at `spike/byte-to-layer/` (`index.html` + `main.ts` + `cog-worker.ts`, reachable at
+`/cloud-wasm-gis/spike/byte-to-layer/index.html?cog=SCL|B01` under `pnpm dev`). It implements ranked
+recommendation 1 verbatim: a worker fetches the STAC item from Element84 Earth Search v1, fetches the
+COG asset to an `ArrayBuffer`, and **transfers** the buffer to the main thread (structured clone transfer,
+no SharedArrayBuffer); the main thread does `COGSource.open(buffer)` and mounts a `COGLayer` through
+`MapboxOverlay` on a MapLibre map. A custom `DecoderPool({ createWorker: () => new DecoderWorker() })`
+from `@developmentseed/geotiff/pool/worker?worker` supplies the tile-decode pool (unknown 2 partially
+resolved: the custom worker import works under Vite+/GitHub Pages static hosting; the dependency's
+default pool was left untested). A small `LinearRescale` render pipeline stretches the band for
+visibility. Screenshots confirm the UTM Sentinel-2 quad renders at the correct georeferenced bounds
+against the OSM basemap.
+
+Evidence: `spike/byte-to-layer/evidence/render-scl.png`, `spike/byte-to-layer/evidence/render-b01.png`,
+raw timings in `spike/byte-to-layer/evidence/timings.json` (Playwright, headless Chromium, corporate
+network — treat absolute network times as pessimistic; TTFB-dominated S3 reads ranged 5–98 s).
+
+### Cost table (worker start → first rendered frame, dev server, Chromium headless)
+
+| asset | size | item fetch | COG fetch (worker) | transfer to main | COGSource.open | first render (total) |
+|---|---|---|---|---|---|---|
+| SCL.tif (uint8, 10.24 m) | 144.9 KiB | 1.49 s | 10.1 s | 0.14 s | 0.57 s | 12.9 s |
+| B01.tif (uint16, 60 m) | 2.15 MiB | 1.07 s | 98.1 s | 0.14 s | 0.55 s | 100.4 s |
+
+Transfer and `COGSource.open` are size-independent constants (~0.14 s postMessage latency, ~0.55 s
+header decode) — the whole cost is the network fetch, which is TTFB-dominated and will be far smaller on
+a normal connection. `performance.memory` showed no measurable heap growth for either asset (page heap
+~25 MiB flat before/after; the transferred buffer and decoded tiles stay below Chrome's bucket
+granularity — full-band 10980² memory remains unknown, see unknown 5).
+
+### Bundle bytes (Vite production build of the spike import graph, minified)
+
+| | raw | gzip |
+|---|---|---|
+| all JS + CSS + lerc-wasm | 2.60 MB | 0.72 MB |
+| of which lerc-wasm | 115 KiB | 32.7 KiB |
+| maplibre-gl css alone | 71 KiB | 10.3 KiB |
+
+Dependencies added: `maplibre-gl`, `deck.gl` (via `@deck.gl/mapbox`), `@developmentseed/deck.gl-geotiff`,
+`@developmentseed/geotiff`, `@developmentseed/deck.gl-raster`. No `geolibre-wasm` needed on this path
+(its ~30 MiB wasm stays out of the bundle).
+
+Unknown 1 (`Uint8Array` boundary) is still open — the spike worker fetches a fresh `ArrayBuffer`
+directly and never round-trips a `ctx.fetchCOG` view.

@@ -1,0 +1,16 @@
+{
+  "B01": {
+    "cog": "B01",
+    "bytes": 2204616,
+    "href": "https://e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com/sentinel-2-c1-l2a/28/R/DR/2024/7/S2A_T28RDR_20240730T113530_L2A/B01.tif",
+    "itemFetchMs": 1071.800000011921,
+    "cogFetchMs": 98099.30000001192,
+    "transferMs": 138.29999995231628,
+    "openMs": 550,
+    "firstRenderMs": 100389.10000002384,
+    "heapBefore": 26000000,
+    "heapAfter": 26000000,
+    "heapAtScreenshot": 26000000,
+    "pageErrors": []
+  }
+}

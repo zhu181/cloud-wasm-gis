@@ -12,6 +12,11 @@
     "test:e2e": "vp exec playwright test"
   },
   "dependencies": {
+    "@deck.gl/mapbox": "9.4.2",
+    "@developmentseed/deck.gl-geotiff": "0.10.0",
+    "@developmentseed/deck.gl-raster": "^0.10.0",
+    "@developmentseed/geotiff": "0.10.0",
+    "maplibre-gl": "6.21.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

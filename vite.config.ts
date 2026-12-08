@@ -85,7 +85,7 @@ export default defineConfig({
   },
   optimizeDeps: {
     // Pre-bundling a wasm-bindgen package breaks its `new URL("*.wasm", import.meta.url)` resolution.
-    exclude: ["geolibre-wasm", "@bjorn3/browser_wasi_shim"],
+    exclude: ["geolibre-wasm", "@bjorn3/browser_wasi_shim", "maplibre-gl"],
   },
   worker: {
     format: "es",
