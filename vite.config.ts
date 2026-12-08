@@ -89,6 +89,13 @@ export default defineConfig({
   },
   worker: {
     format: "es",
+    // Worker bundles must not share chunks with the app bundle: a shared chunk
+    // drags app code (React, MapLibre) into the worker, whose top-level DOM
+    // access then fails the worker at load — Monaco reports it as
+    // "Worker failed to load" and the page logs an error.
+    rolldownOptions: {
+      output: { codeSplitting: false },
+    },
   },
   server: {
     port: 5173,

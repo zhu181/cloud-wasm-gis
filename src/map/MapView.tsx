@@ -1,9 +1,17 @@
 import type { Map as MapLibreMap, MapMouseEvent } from "maplibre-gl";
 import * as maplibregl from "maplibre-gl";
+// MapLibre resolves its worker next to its own module file, which only works
+// while that file is served from node_modules (dev). In a build the app lives
+// in /assets/ and the derived URL 404s — the dev server then answers it with
+// index.html, so the worker "loads" an HTML page and every map instance logs
+// "Worker failed to load". Let Vite bundle the worker and pin its URL.
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
 import type { BBox } from "../worker/protocol.ts";
 import type { MapLayer } from "./layers.ts";
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const BASEMAP_STYLE = {
   version: 8 as const,
