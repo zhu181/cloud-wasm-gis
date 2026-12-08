@@ -24,6 +24,6 @@ Discovery is runtime: `fetch(config.json)` at boot, bare `{ "backendUrl": "…" 
 **Consequences**
 
 - "No backend, no key" holds as a *product* invariant, not an absolute: the backend is optional, feature-detected, and its absence is a tested path.
-- #14's resolution criterion becomes two-way: a CORS-open CDSE route proven with evidence, **or** the proxy delivering a real COG window read end-to-end for a completed job's presigned asset. The `items11` investigation stays open either way — the proxy is our workaround, not evidence about CDSE.
+- #14's resolution criterion becomes two-way: a CORS-open CDSE route proven with evidence, **or** the proxy delivering a real COG window read end-to-end for a completed job's presigned asset. Resolved 2026-12-08: the route arm is dead (`items11` serves STAC Items only; the canonical secure-key route answers `CredentialsInvalid`) and the proxy arm is proven (`206` + `Content-Range` through `/api/fetch`, `research/cdse-result-bytes.md`). A no-backend fallback also exists: plain whole-file GETs of result assets are CORS-readable (`ACAO: *`), so small results render without the backend.
 - #15 (paste-box spec) is unaffected: the broker is an alternative *entry* to the same token-in-memory state.
 - The map's out-of-scope line ("any sidecar, proxy, or API gateway") is amended: the backend is an optional accelerator, not part of the architecture.

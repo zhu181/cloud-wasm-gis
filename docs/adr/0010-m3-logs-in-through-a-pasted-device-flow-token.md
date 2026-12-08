@@ -35,7 +35,7 @@ Why this is acceptable where a client secret is not: a device-flow access token 
 - **Google Earth Engine**: no anonymous browser auth; needs a cloud project and typically a service account.
 - **Microsoft Planetary Computer**: compute is JupyterHub; assets need short-lived SAS that is not CORS-readable.
 - **Other openEO backends**: unreachable or redirect-only from here (`openeo.vito.be` 301, `openeo.eurac.edu` 302, `openeo.eodc.eu` and `openeo.cloud` connect timeout, `openeo.creo.vito.be` NXDOMAIN), and they all want the same redirect-capable client.
-- **`items11/{user_base64}/{secure_key}` for result bytes**: still unproven, and now unavoidable — presigned `s3.waw3-1…` assets carry no CORS headers, so a browser can list a result but not fetch its GeoTIFF. Tracked by #14.
+- **`items11/{user_base64}/{secure_key}` for result bytes**: resolved by #14 (2026-12-08) — the route serves STAC Items, not bytes; plain whole-file GETs of presigned result assets are CORS-readable, and windowed reads go through the optional proxy (see `research/cdse-result-bytes.md`).
 
 **Consequences**
 
