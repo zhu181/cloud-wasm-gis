@@ -1,9 +1,12 @@
 # Optional thin backend — authorless byte proxy + device-flow broker
 
-Status: **spec** (resolves #16, follows ADR-0011). The local slice is implemented:
+Status: **implemented locally, not hosted** (resolves #16, follows ADR-0011).
 `server/backend.ts` (the Workers-shaped handler) plus the dev-only Vite
-middleware in `vite.config.ts`. This document is the normative contract for
-those endpoints and for the hosting-day deployment; no server code lives here.
+middleware in `vite.config.ts` serve `/api/health`, `/api/fetch` and the device
+broker; the page discovers them and routes CDSE range reads through the proxy
+(`src/backend-config.ts`, `src/worker/runner/raster.ts`). What remains is
+hosting: publish the handler, commit a `config.json` on the Pages artifact.
+This document is the normative contract for those endpoints.
 
 **What the backend is not.** It never unlocks browser OAuth on CDSE (ADR-0010:
 no redirect-URI field, dynamic registration closed — no backend can fix that),
@@ -148,9 +151,11 @@ Discovery is runtime, two-stage, and fail-safe:
    #16's "no version in config.json" YAGNI decision stands, the version
    has a stable home here instead). The page treats a non-200 or
    version-mismatch the same as stage-1 absence: degrade to no-backend
-   with one `console.warn`. Today this is also the deployment smoke check
-   (curl it right after a deploy); the current middleware does not serve it
-   yet — a one-line route addition when hosting lands.
+   with one `console.warn`. The probe is also the deployment smoke check
+   (`curl {backendUrl}/api/health` right after a deploy) and guards against a
+   stale deployment being trusted by a newer page. `src/backend-config.ts`
+   applies both stages; `tests/backend-config.test.ts` covers 404, malformed
+   config, unreachable health, health 5xx and a version mismatch.
 
 **The rule that governs everything:** the backend's absence must never block
 a feature. Every backend-accelerated path has a no-backend fallback, and
@@ -160,7 +165,11 @@ a feature. Every backend-accelerated path has a no-backend fallback, and
   a backend exists — a broken backend must not leave the user without a
   login path);
 - result bytes: proxy fetch for CORS-blocked presigned assets, direct fetch
-  for CORS-open hosts (the two-way criterion on #14);
+  for CORS-open hosts (the two-way criterion on #14) — `assetUrl()` in
+  `src/worker/runner/raster.ts` rewrites to `/api/fetch` only for
+  `*.dataspace.copernicus.eu` asset hosts, never for the openEO API host, and
+  only when a backend is configured; `tests/raster-asset-url.test.ts` pins
+  both directions and the no-backend passthrough;
 - acceptance wiring: `docs/acceptance.md` §1 (smoke test asserts the
   backend-absent page offers only the paste box) and §4 item 5 (backend-absent
   path is an explicit manual checklist item, plus the "paste box never
@@ -199,7 +208,10 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
 - **CORS**: the backend must echo only `https://zhu181.github.io` (and
   `http(s)://localhost:*` for dev) as `Access-Control-Allow-Origin`, with
   `Vary: Origin`, `Allow-Methods: GET, POST, OPTIONS`,
-  `Allow-Headers: Content-Type, Range`. Credentials are never involved, so
+  `Allow-Headers: Content-Type, Range`, and
+  `Access-Control-Expose-Headers: content-range, content-length,
+  accept-ranges, etag, last-modified` — without the last one a cross-origin
+  reader cannot see `Content-Range`, so it cannot learn the asset size. Credentials are never involved, so
   no `Allow-Credentials`; a wildcard `*` is not used so the allowlist stays
   explicit.
 - **Rate limiting / abuse** (hosting-day, deferred in #16): the start
@@ -211,7 +223,6 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
 
 - Carve `openeo.dataspace.copernicus.eu` (and `identity.…`) explicitly out of
   the proxy allowlist so the suffix rule and the stated policy coincide.
-- Add the `/api/health` route if not yet present.
 - Rate limits per §5; a second deploy pipeline; the map doc's
   "zero self-hosted backend" line gets its amendment note when #1 is next
   touched.

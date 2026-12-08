@@ -42,7 +42,9 @@ export interface WorkerClient {
   cancel(runId: string): void;
   /** Acknowledges a mounted layer (the worker's addLayer promise resolves). */
   layerAdded(runId: string, layerRequestId: string, layerId: string): void;
-  init(accessToken: string | null): void;
+  /** Seeds a (re)spawned worker: the token and the optional backend URL.
+   *  Both are replayed from main's memory after a worker replacement. */
+  init(config: { accessToken: string | null; backendUrl: string | null }): void;
   /** Uploads a plugin for `ctx.plugin.run`; re-sent after a worker restart. */
   addPlugin(name: string, wasm: ArrayBuffer): void;
   terminate(): void;
@@ -61,6 +63,7 @@ export function createWorkerClient(
 ): WorkerClient {
   const budgetMs = deps.budgetMs ?? PLUGIN_BUDGET_MS;
   let accessToken: string | null = null;
+  let backendUrl: string | null = null;
   let active: ActiveRun | null = null;
   // Kept main-side too: the worker loses its copies when it is replaced.
   const plugins = new Map<string, ArrayBuffer>();
@@ -77,7 +80,7 @@ export function createWorkerClient(
       // for the next respawn.
       send(worker, { type: "plugin", name, wasm: wasm.slice(0) });
     }
-    send(worker, { type: "init", accessToken });
+    send(worker, { type: "init", accessToken, backendUrl });
   };
 
   const spawn = (): WorkerLike => {
@@ -166,9 +169,10 @@ export function createWorkerClient(
     layerAdded(runId, layerRequestId, layerId) {
       send(current, { type: "layerAdded", runId, layerRequestId, layerId });
     },
-    init(token) {
+    init({ accessToken: token, backendUrl: proxy }) {
       accessToken = token;
-      send(current, { type: "init", accessToken });
+      backendUrl = proxy;
+      send(current, { type: "init", accessToken, backendUrl });
     },
     addPlugin(name, wasm) {
       plugins.set(name, wasm);

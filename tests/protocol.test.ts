@@ -25,8 +25,8 @@ function stacItem(): StacItem {
 describe("protocol message union (worker-protocol.md §2)", () => {
   it("accepts every ToWorker shape", () => {
     const messages: ToWorker[] = [
-      { type: "init", accessToken: null },
-      { type: "init", accessToken: "tok" },
+      { type: "init", accessToken: null, backendUrl: null },
+      { type: "init", accessToken: "tok", backendUrl: null },
       { type: "openEOConnect", runId: "r1", token: "tok" },
       { type: "run", runId: "r1", code: "1" },
       { type: "cancel", runId: "r1" },

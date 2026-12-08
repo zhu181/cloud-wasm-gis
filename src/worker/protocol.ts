@@ -92,7 +92,7 @@ export type LayerPayload =
 
 /** Main → worker. */
 export type ToWorker =
-  | { type: "init"; accessToken: string | null } // pasted openEO token, memory-only
+  | { type: "init"; accessToken: string | null; backendUrl: string | null } // token + optional proxy
   | { type: "openEOConnect"; runId: RunId; token: string } // re-connect with a fresh token
   | { type: "run"; runId: RunId; code: string }
   | { type: "plugin"; name: string; wasm: ArrayBuffer } // upload; transferred, kept for the worker's lifetime

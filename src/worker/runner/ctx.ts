@@ -31,6 +31,8 @@ export interface CtxRunHooks {
   /** The pasted openEO token, when the page has one (ADR-0010). Read-only from
    *  the script's side: `ctx.openeo.connect()` uses it, nothing returns it. */
   accessToken?: string | null;
+  /** Optional thin backend (ADR-0011); the only route for CDSE range reads. */
+  backendUrl?: string | null;
 }
 
 /** Provenance item for a locally rendered layer (ADR-0005: every layer carries
@@ -143,7 +145,13 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
     checkCancel,
     log,
     stac: createStacApi({ checkCancel, log, signal }),
-    raster: createRasterApi({ checkCancel, log, signal, memoryBudget: DEFAULT_MEMORY_BUDGET }),
+    raster: createRasterApi({
+      checkCancel,
+      log,
+      signal,
+      memoryBudget: DEFAULT_MEMORY_BUDGET,
+      backendUrl: hooks.backendUrl ?? null,
+    }),
     map,
     openeo: createOpenEoApi({ getToken: () => hooks.accessToken ?? null, checkCancel }),
   };

@@ -63,6 +63,8 @@ describe("proxy /api/fetch", () => {
     expect(response.status).toBe(206);
     expect(response.headers.get("content-range")).toBe("bytes 1000-1999/8000");
     expect(response.headers.get("accept-ranges")).toBe("bytes");
+    // Cross-origin readers must be able to see the range headers.
+    expect(response.headers.get("access-control-expose-headers")).toContain("content-range");
     const call = upstream.mock.calls[0]!;
     expect(String(call[0])).toBe(target);
     expect((call[1] as RequestInit).headers).toMatchObject({ Range: "bytes=1000-1999" });
@@ -183,6 +185,13 @@ describe("device broker", () => {
 });
 
 describe("misc", () => {
+  it("reports its API version at /api/health without touching upstream", async () => {
+    const response = await backend.fetch(apiRequest("/api/health"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ version: 1 });
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it("answers CORS preflight for allowlisted origins", async () => {
     const response = await backend.fetch(
       apiRequest("/api/fetch", {

@@ -36,6 +36,10 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 // upstream declares one. A COG scene can be large but not this large.
 const MAX_RESPONSE_BYTES = 1024 * 1024 * 1024;
 
+/** `/api/health` schema version. Bumped only when the endpoint contract itself
+ *  changes — not on app releases (docs/thin-backend.md §3). */
+const BACKEND_API_VERSION = 1;
+
 interface DeviceStartResponse {
   device_code?: string;
   user_code?: string;
@@ -107,8 +111,14 @@ async function handleProxyFetch(request: Request, requestUrl: URL): Promise<Resp
     return json({ error: "upstream response exceeds size cap" }, 502, request);
   }
 
-  // Preserve what a range-aware client needs; drop hop-by-hop noise.
-  const responseHeaders: Record<string, string> = { ...corsHeaders(request) };
+  // Preserve what a range-aware client needs; drop hop-by-hop noise. A
+  // cross-origin reader can only see headers named in Access-Control-Expose-
+  // Headers, and HttpRangeSource reads Content-Range to learn the file size.
+  const responseHeaders: Record<string, string> = {
+    ...corsHeaders(request),
+    "Access-Control-Expose-Headers":
+      "content-range, content-length, accept-ranges, etag, last-modified",
+  };
   for (const name of [
     "content-type",
     "content-length",
@@ -222,6 +232,11 @@ async function handle(request: Request): Promise<Response> {
         "Access-Control-Max-Age": "86400",
       },
     });
+  }
+  if (requestUrl.pathname === "/api/health") {
+    // Stage-2 discovery probe (docs/thin-backend.md §3): discovery only keeps a
+    // backend that answers this. The version tracks the endpoint contract.
+    return json({ version: BACKEND_API_VERSION }, 200, request);
   }
   if (requestUrl.pathname === "/api/fetch" && request.method === "GET") {
     return handleProxyFetch(request, requestUrl);

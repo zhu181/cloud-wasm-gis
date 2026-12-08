@@ -132,7 +132,10 @@ Rules the implementation must honour:
   (256 KiB, doubling, cap 8 MiB — the `openCogStream` loop of `tools.mjs:723-745`), then `fetch` with `Range`
   asserting `206`, then per-tile fetch via `CogStream.tiles_for_window()` + `decode_tile_f64()` [pinned], mosaicked
   with edge clipping (border tiles are full-size, per `research/geolibre-wasm-api.md`). A `200` reply to a range
-  request is `RangeUnsupported` (§6), not a silent full download. The whole-file `load()` path exists for scripts
+  request is `RangeUnsupported` (§6), not a silent full download. When the optional thin backend is configured
+  and the asset host is CORS-closed (CDSE's presigned S3 families), the probe and every tile fetch go through
+  `{backendUrl}/api/fetch?url=…` instead of the origin — same `206` assertion, so a proxy that drops `Range`
+  fails loudly rather than streaming the whole file (`docs/thin-backend.md` §3, the two-way criterion). The whole-file `load()` path exists for scripts
   that genuinely need every pixel; it must not be what a bbox AOI flows through.
 - `open()`/`window()` produce handles holding wasm memory; the runner disposes them at script end even if the
   script forgets (§9).
@@ -378,6 +381,9 @@ await ctx.map.addLayer("openEO NDVI", { values: win.values, width: win.width, he
   both branches against fixtures built in-repo, so the chain is proven without CDSE credits.
 - A windowed read of results needs the optional thin backend's `/api/fetch` range proxy
   (`docs/thin-backend.md`, ADR-0011). Scripts that must stay backend-free use the whole-file path above.
+- The whole-file `load()` goes through the same proxy when one is configured: the CDSE families are exactly the
+  hosts the proxy exists for, and CORS-open hosts (the openEO API included) are still fetched directly.
+  `tests/raster-asset-url.test.ts` pins both directions.
 
 ## 7. Cancellation
 

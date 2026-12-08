@@ -189,6 +189,16 @@ a user step**. ADR-0011's backend-absent path is an explicit item below.
    Then, with a backend configured: the "Log in with Copernicus" button
    appears **and the paste box is never hidden** — a broken backend must not
    remove the fallback.
+6. **Byte proxy (local, no CDSE credits).** Drop an untracked
+   `public/config.json` with `{"backendUrl": "http://localhost:5173"}`, run
+   `vp dev`, and curl `{backendUrl}/api/health` (expect `{"version":1}`) and
+   `/api/fetch?url=<urlencoded CDSE asset>` (expect CDSE's own status relayed,
+   `Access-Control-Expose-Headers` present, `Range` honoured with `206`).
+   Reload the page: DevTools shows a `config.json` request followed by the
+   health probe, no console warn, and the login panel keeps the paste box.
+   *Expect:* a pasted-token run's result reads succeed with no CORS error; a
+   non-CDS E host is still fetched directly (`tests/raster-asset-url.test.ts`
+   pins the client rule).
 
 ## 5. Evidence log
 

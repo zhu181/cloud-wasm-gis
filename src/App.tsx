@@ -21,6 +21,9 @@ const milestones = [
 
 export default function App() {
   const [backend, setBackend] = useState<BackendConfig | null>(null);
+  // Mirrored in a ref: discovery and the worker effect can settle in either
+  // order, and the handshake must not race a slow config.json.
+  const backendRef = useRef<BackendConfig | null>(null);
   const [code, setCode] = useState(SAMPLE_SCRIPT);
   const [bbox, setBbox] = useState<BBox | null>(null);
   const [items, setItems] = useState<StacItem[]>([]);
@@ -44,7 +47,15 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     void discoverBackend(import.meta.env.BASE_URL).then((config) => {
-      if (alive) setBackend(config);
+      if (!alive) return;
+      backendRef.current = config;
+      setBackend(config);
+      // The worker needs the proxy URL for CDSE range reads, and a worker can
+      // be spawned before discovery settles, so seed it here as well.
+      workerRef.current?.init({
+        accessToken: tokenRef.current,
+        backendUrl: config?.backendUrl ?? null,
+      });
     });
     return () => {
       alive = false;
@@ -60,7 +71,10 @@ export default function App() {
       },
     });
     workerRef.current = client;
-    client.init(null);
+    client.init({
+      accessToken: tokenRef.current,
+      backendUrl: backendRef.current?.backendUrl ?? null,
+    });
     return () => {
       client.terminate();
       workerRef.current = null;
@@ -236,7 +250,10 @@ export default function App() {
               tokenRef.current = token;
               // The worker is where ctx.openeo runs; a fresh worker (after a
               // plugin timeout) is re-seeded from the client's stored token.
-              workerRef.current?.init(token);
+              workerRef.current?.init({
+                accessToken: token,
+                backendUrl: backendRef.current?.backendUrl ?? null,
+              });
             }}
           />
           {logs.length > 0 ? (

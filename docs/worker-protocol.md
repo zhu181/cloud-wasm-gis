@@ -66,7 +66,11 @@ export type RunId = string;
 
 /** Main → worker. */
 export type ToWorker =
-  | { type: "init"; accessToken: string | null }          // pasted openEO token, memory-only
+  | {
+      type: "init";
+      accessToken: string | null; // pasted openEO token, memory-only
+      backendUrl: string | null; // optional thin backend (ADR-0011)
+    }
   | { type: "openEOConnect"; runId: RunId; token: string } // re-connect with a fresh token
   | { type: "run"; runId: RunId; code: string }
   | { type: "plugin"; name: string; wasm: ArrayBuffer }   // upload, transferred, kept per worker
@@ -102,7 +106,7 @@ Semantics, per message:
 
 | Message | Contract |
 |---|---|
-| `init` | Sent once after `ready`. Delivers the pasted openEO token (ADR-0010) and, implicitly, baseline config. Never persisted on either side. |
+| `init` | Sent once after `ready`, and re-sent whenever main learns something new (a pasted token, a backend discovered after spawn). Delivers the pasted openEO token (ADR-0010) and the optional backend URL (`docs/thin-backend.md` §3) that `ctx.raster` uses to reach CORS-closed CDSE assets. Both live in main's memory only — replayed by the client's handshake after a worker replacement, never persisted. |
 | `openEOConnect` | Script-independent token refresh; resolves as an empty `result` for that `runId`. |
 | `run` | The only entry point for user code. The worker enforces **serial** execution (ADR-0004): a second `run` while one is active is not queued — it is rejected immediately with `error { code: "INTERNAL", hint: "a run is already active" }`; the UI keeps the run button disabled until `result`/`error`. |
 | `plugin` | Uploads one `.wasm` for `ctx.plugin.run`, as `{ name, wasm }`. The buffer is transferred; the worker keeps it for its lifetime and drops it on restart, so main re-sends every upload (from its own copy) in the handshake after a respawn. |

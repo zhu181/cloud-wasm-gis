@@ -40,6 +40,9 @@ export interface RasterRuntime {
   signal: AbortSignal;
   log: LogApi;
   memoryBudget: number;
+  /** Optional thin backend (ADR-0011). When set, reads of CDSE assets go
+   *  through its `/api/fetch` byte proxy instead of the browser's origin. */
+  backendUrl?: string | null;
 }
 
 export interface WindowQuery {
@@ -363,6 +366,33 @@ async function windowFromPlainTiff(
   }
 }
 
+/** Host the browser cannot read directly: CDSE's presigned S3 endpoints refuse
+ *  the CORS preflight a Range request triggers. The openEO API host is
+ *  deliberately excluded — it is CORS-open, so `ctx.openeo` talks to it
+ *  directly (docs/thin-backend.md §3, the two-way criterion). */
+const CDSE_S3_HOST_SUFFIX = ".dataspace.copernicus.eu";
+const CDSE_API_HOST = "openeo.dataspace.copernicus.eu";
+
+/**
+ * The URL to actually read an asset from: the href itself, or — when a thin
+ * backend is configured and the asset host is CORS-closed — that backend's
+ * byte proxy. Without a backend nothing changes, so a backend-less deploy
+ * keeps failing on those assets exactly as documented, never silently
+ * half-working.
+ */
+export function assetUrl(href: string, backendUrl: string | null | undefined): string {
+  if (!backendUrl) return href;
+  let host: string;
+  try {
+    host = new URL(href).hostname;
+  } catch {
+    return href; // not a URL we can reason about: leave the error to fetch
+  }
+  const corsClosed = host.endsWith(CDSE_S3_HOST_SUFFIX) && host !== CDSE_API_HOST;
+  if (!corsClosed) return href;
+  return `${backendUrl}/api/fetch?url=${encodeURIComponent(href)}`;
+}
+
 export function createRasterApi(rt: RasterRuntime): RasterApi {
   return {
     async load(item, opts = {}) {
@@ -385,8 +415,12 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         });
       }
       const href = resolveAssetHref(item, assetKey);
-      rt.log.info(`loading ${assetKey} of ${item.id}`, { href });
-      const res = await fetch(href, { signal: rt.signal }).catch((e: unknown) => {
+      const readFrom = assetUrl(href, rt.backendUrl);
+      rt.log.info(`loading ${assetKey} of ${item.id}`, {
+        href,
+        via: readFrom === href ? "direct" : "backend proxy",
+      });
+      const res = await fetch(readFrom, { signal: rt.signal }).catch((e: unknown) => {
         throw toCtxError(e, "NETWORK");
       });
       if (!res.ok)
@@ -424,7 +458,9 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         );
       }
       const href = resolveAssetHref(item, assetKey);
-      const rangeSource = new HttpRangeSource(href);
+      const readFrom = assetUrl(href, rt.backendUrl);
+      if (readFrom !== href) rt.log.debug(`probing ${item.id} through the backend byte proxy`);
+      const rangeSource = new HttpRangeSource(readFrom);
       let tiff: GeoTIFF;
       try {
         tiff = await GeoTIFF.open({

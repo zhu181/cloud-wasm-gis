@@ -65,7 +65,7 @@ describe("handshake", () => {
   it("sends init as soon as the worker exists", () => {
     const { current } = harness();
     expect(current().sent[0]).toEqual({
-      msg: { type: "init", accessToken: null },
+      msg: { type: "init", accessToken: null, backendUrl: null },
       transfer: undefined,
     });
   });
@@ -136,6 +136,22 @@ describe("plugin watchdog", () => {
 
     const fresh = current();
     expect(fresh.sent.map((sent) => sent.msg.type)).toEqual(["plugin", "init"]);
+  });
+
+  it("replays the backend URL to the replacement worker", () => {
+    vi.useFakeTimers();
+    const { client, current } = harness(1000);
+    client.init({ accessToken: "tok", backendUrl: "https://api.example.dev" });
+    const runId = client.run("…");
+    current().emit({ type: "pluginStarted", runId, tool: "t" });
+
+    vi.advanceTimersByTime(1000);
+
+    expect(current().sent.at(-1)?.msg).toEqual({
+      type: "init",
+      accessToken: "tok",
+      backendUrl: "https://api.example.dev",
+    });
   });
 });
 

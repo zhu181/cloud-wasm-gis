@@ -46,7 +46,7 @@ describe("worker token plumbing", () => {
 
     const out: FromWorker[] = [];
     const bus = createWorkerBus((msg) => out.push(msg));
-    bus.handle({ type: "init", accessToken: token });
+    bus.handle({ type: "init", accessToken: token, backendUrl: null });
     // The script's only view of the connection is user + backend — no token field.
     bus.handle({
       type: "run",
@@ -77,7 +77,7 @@ describe("worker token plumbing", () => {
     );
     const out: FromWorker[] = [];
     const bus = createWorkerBus((msg) => out.push(msg));
-    bus.handle({ type: "init", accessToken: first });
+    bus.handle({ type: "init", accessToken: first, backendUrl: null });
     bus.handle({ type: "openEOConnect", runId: "r-refresh", token: second });
     bus.handle({ type: "run", runId: "r-2", code: `await ctx.openeo.connect();` });
 
@@ -88,7 +88,7 @@ describe("worker token plumbing", () => {
   it("refuses a run before any token, with OPONEO_AUTH", async () => {
     const out: FromWorker[] = [];
     const bus = createWorkerBus((msg) => out.push(msg));
-    bus.handle({ type: "init", accessToken: null });
+    bus.handle({ type: "init", accessToken: null, backendUrl: null });
     bus.handle({ type: "run", runId: "r-none", code: `await ctx.openeo.connect();` });
     const terminal = await waitForResult(out);
     expect(terminal).toMatchObject({ type: "error", error: { code: "OPONEO_AUTH" } });
