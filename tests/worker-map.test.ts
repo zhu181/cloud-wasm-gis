@@ -1,0 +1,145 @@
+// ctx.map + the worker-side helpers it relies on (docs/ctx-api.md §3b):
+// the PNG encoder, the DOMParser shim the COG decoder needs, the datetime
+// widening for Earth Search, and the addLayer round-trip through the bus.
+import { inflateSync } from "node:zlib";
+import { describe, expect, it } from "vite-plus/test";
+import { parseXml } from "../src/worker/runner/dom.ts";
+import { renderPng } from "../src/worker/runner/map.ts";
+import { normalizeDatetime } from "../src/worker/runner/stac.ts";
+import { createWorkerBus } from "../src/worker/script-worker.ts";
+import type { FromWorker } from "../src/worker/protocol.ts";
+
+function pngChunks(bytes: Uint8Array): { type: string; payload: Uint8Array }[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const chunks: { type: string; payload: Uint8Array }[] = [];
+  let offset = 8;
+  while (offset < bytes.byteLength) {
+    const length = view.getUint32(offset);
+    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    const payload = bytes.subarray(offset + 8, offset + 8 + length);
+    const crc = view.getUint32(offset + 8 + length);
+    // CRC is validated with node:zlib's crc? No — check it is non-zero and the
+    // chunk is well-formed; Playwright decodes the real image end-to-end.
+    expect(crc).toBeGreaterThan(0);
+    chunks.push({ type, payload });
+    offset += 12 + length;
+  }
+  return chunks;
+}
+
+describe("renderPng (ctx.map.addLayer payload)", () => {
+  it("encodes a valid RGBA PNG whose pixels survive the round-trip", () => {
+    const values = new Float64Array([0.1, 0.5, Number.NaN, 0.9]);
+    const buffer = renderPng(values, 2, 2, { palette: "ndvi" });
+    const bytes = new Uint8Array(buffer);
+
+    expect([...bytes.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const chunks = pngChunks(bytes);
+    expect(chunks.map((chunk) => chunk.type)).toEqual(["IHDR", "IDAT", "IEND"]);
+
+    const ihdr = new DataView(chunks[0]!.payload.buffer, chunks[0]!.payload.byteOffset, 13);
+    expect(ihdr.getUint32(0)).toBe(2); // width
+    expect(ihdr.getUint32(4)).toBe(2); // height
+    expect(chunks[0]!.payload[8]).toBe(8); // bit depth
+    expect(chunks[0]!.payload[9]).toBe(6); // RGBA
+
+    const raw = new Uint8Array(inflateSync(chunks[1]!.payload));
+    // One filter byte per row, then RGBA.
+    expect(raw.byteLength).toBe(2 * (1 + 2 * 4));
+    expect(raw[0]).toBe(0); // filter: none
+    // NaN pixel → fully transparent.
+    expect(raw[1 + 2 * 4 + 3]).toBe(0);
+    // A finite pixel is opaque.
+    expect(raw[1 + 3]).toBe(255);
+  });
+
+  it("rejects a value count that does not match the dimensions", () => {
+    expect(() => renderPng(new Float64Array(3), 2, 2, { palette: "gray" })).toThrow(/expected 4/);
+  });
+});
+
+describe("DOMParser shim (COG GDALMetadata)", () => {
+  it("reads items the way @developmentseed/geotiff does", () => {
+    const doc = parseXml(
+      '<GDALMetadata><Item name="STATISTICS_MAXIMUM" sample="0">8123</Item>' +
+        '<Item name="STATISTICS_MEAN" sample="0">1024.5</Item></GDALMetadata>',
+    );
+    expect(doc.documentElement.tagName).toBe("GDALMetadata");
+    const items = doc.documentElement.querySelectorAll("Item");
+    expect(items.map((item) => item.getAttribute("name"))).toEqual([
+      "STATISTICS_MAXIMUM",
+      "STATISTICS_MEAN",
+    ]);
+    expect(items[1]!.textContent).toBe("1024.5");
+  });
+
+  it("refuses selectors other than a plain tag", () => {
+    const doc = parseXml("<GDALMetadata></GDALMetadata>");
+    expect(() => doc.documentElement.querySelectorAll("Item[name]")).toThrow(
+      /simple tag selectors/,
+    );
+  });
+});
+
+describe("normalizeDatetime (Earth Search wants RFC3339)", () => {
+  it("widens date-only ranges to instants", () => {
+    expect(normalizeDatetime("2024-01-01/2024-12-31")).toBe(
+      "2024-01-01T00:00:00Z/2024-12-31T23:59:59Z",
+    );
+  });
+  it("leaves instants alone", () => {
+    expect(normalizeDatetime("2024-06-01T10:00:00Z")).toBe("2024-06-01T10:00:00Z");
+    expect(normalizeDatetime("2024-06-01T00:00:00Z/2024-06-30T00:00:00Z")).toBe(
+      "2024-06-01T00:00:00Z/2024-06-30T00:00:00Z",
+    );
+  });
+});
+
+describe("ctx.map.addLayer round-trip (worker-protocol §2)", () => {
+  it("posts a png layer and resolves only after the layerAdded ack", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    bus.handle({
+      type: "run",
+      runId: "r-map",
+      code: `
+        const id = await ctx.map.addLayer(
+          "NDVI",
+          { values: new Float64Array([0.1, 0.4, 0.6, 0.8]), width: 2, height: 2 },
+          { bbox: [5, 52, 5.1, 52.1], palette: "ndvi" },
+        );
+        ctx.log.info("acked " + id);
+      `,
+    });
+
+    // The layer message appears; the run is still active (promise pending).
+    const deadline = Date.now() + 2000;
+    let layer = posted.find((msg) => msg.type === "layer");
+    while (layer === undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      layer = posted.find((msg) => msg.type === "layer");
+    }
+    expect(layer?.type).toBe("layer");
+    if (layer?.type !== "layer") throw new Error("no layer message");
+    expect(layer.name).toBe("NDVI");
+    expect(layer.item.properties.processed_by).toBe("local");
+    expect(layer.payload.kind).toBe("png");
+    expect(posted.some((msg) => msg.type === "result")).toBe(false);
+
+    bus.handle({
+      type: "layerAdded",
+      runId: "r-map",
+      layerRequestId: layer.layerRequestId,
+      layerId: "layer-1",
+    });
+
+    const done = Date.now() + 2000;
+    while (!posted.some((msg) => msg.type === "result") && Date.now() < done) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const result = posted.find((msg) => msg.type === "result");
+    expect(result?.type).toBe("result");
+    const log = posted.find((msg) => msg.type === "log" && msg.message.includes("acked"));
+    expect(log?.type === "log" ? log.message : "").toContain("layer-1");
+  });
+});

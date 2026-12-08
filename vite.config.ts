@@ -96,7 +96,8 @@ export default defineConfig({
   test: {
     // *.spec.ts files belong to Playwright (`vp exec playwright test`), not vitest.
     // Without this, `vp test run` sweeps tests/smoke.spec.ts in and fails the suite.
-    exclude: ["**/*.spec.ts"],
+    include: ["tests/**/*.test.ts", "src/**/*.test.ts"],
+    exclude: ["**/*.spec.ts", "**/node_modules/**"],
   },
   fmt: {},
   lint: {

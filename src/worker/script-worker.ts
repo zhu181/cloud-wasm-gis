@@ -8,6 +8,7 @@
 
 import type { ErrorPayload, FromWorker, RunId, StacItem, ToWorker } from "./protocol.ts";
 import { assembleCtx } from "./runner/ctx.ts";
+import { installDoMParserShim } from "./runner/dom.ts";
 import { toCtxError } from "./runner/errors.ts";
 import { compileScript } from "./runner/sandbox.ts";
 
@@ -74,7 +75,15 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
     const startedAt = performance.now();
     const stdout: string[] = [];
     try {
-      const ctx = assembleCtx({ runId: run.runId, post, isCancelled: () => run.cancelled, stdout });
+      const ctx = assembleCtx({
+        runId: run.runId,
+        post,
+        isCancelled: () => run.cancelled,
+        stdout,
+        registerLayerAck: (layerRequestId, resolve) => {
+          run.layerAcks.set(layerRequestId, resolve);
+        },
+      });
       const script = compileScript(code);
       const value = await script(ctx);
       ctx.checkCancel(); // a cancel that landed before the terminal message wins
@@ -156,6 +165,10 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
     },
   };
 }
+
+// A dedicated worker has no DOMParser; the COG decoder needs one for
+// GDALMetadata (runner/dom.ts). Installed before any run can touch it.
+installDoMParserShim();
 
 // Wiring: only when actually inside a dedicated worker (not under vitest,
 // where self is undefined in node and a window in happy-dom).

@@ -1,0 +1,81 @@
+import type { MapLayer } from "./layers.ts";
+
+export interface LayerPanelProps {
+  layers: MapLayer[];
+}
+
+export function LayerPanel({ layers }: LayerPanelProps) {
+  return (
+    <section className="panel" data-testid="layer-panel">
+      <h2>Layers</h2>
+      {layers.length === 0 ? (
+        <p className="muted">No layers yet — draw a box and run the script.</p>
+      ) : (
+        <ul className="rows">
+          {layers.map((layer) => (
+            <li
+              className="row layer"
+              key={layer.id}
+              data-testid="layer-item"
+              data-name={layer.name}
+            >
+              <span className="row-title">{layer.name}</span>
+              <span className="row-meta">
+                <span
+                  className={`badge badge-${layer.provenance}`}
+                  data-provenance={layer.provenance}
+                >
+                  {layer.provenance}
+                </span>
+                <code>{layer.id.slice(0, 8)}</code>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export interface StacResultsProps {
+  items: readonly {
+    id: string;
+    properties: { datetime?: string; "eo:cloud_cover"?: number; platform?: string };
+  }[];
+  selectedId: string | null;
+  onSelect(id: string): void;
+}
+
+export function StacResults({ items, selectedId, onSelect }: StacResultsProps) {
+  return (
+    <section className="panel" data-testid="stac-results">
+      <h2>Scenes</h2>
+      {items.length === 0 ? (
+        <p className="muted">Draw a box on the map to search Sentinel-2.</p>
+      ) : (
+        <ul className="rows">
+          {items.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                className={`row stac${item.id === selectedId ? " selected" : ""}`}
+                data-testid="stac-result"
+                data-item-id={item.id}
+                data-cloud-cover={item.properties["eo:cloud_cover"] ?? ""}
+                onClick={() => onSelect(item.id)}
+              >
+                <span className="row-title">{item.id}</span>
+                <span className="row-meta">
+                  {typeof item.properties["eo:cloud_cover"] === "number" ? (
+                    <span>{item.properties["eo:cloud_cover"].toFixed(1)}% cloud</span>
+                  ) : null}
+                  <span>{item.properties.datetime?.slice(0, 10) ?? "—"}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

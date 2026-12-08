@@ -3,10 +3,11 @@
 // the completion surface the editor shows and the implementation surface the
 // worker enforces checked against one declaration file.
 
-import type { Ctx } from "../../editor/ctx.d.ts";
-import type { FromWorker, RunId } from "../protocol.ts";
+import type { Ctx, MapApi } from "../../editor/ctx.d.ts";
+import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
 import { createLogApi } from "./log.ts";
+import { pngLayerPayload } from "./map.ts";
 import { createRasterApi } from "./raster.ts";
 import { createStacApi } from "./stac.ts";
 
@@ -19,6 +20,23 @@ export interface CtxRunHooks {
   isCancelled: () => boolean;
   /** Merged tool/stdout lines for the console pane (slice 1: empty). */
   stdout: string[];
+  /** Registers the resolver the bus calls when the main thread acks a layer
+   *  (`layerAdded`, worker-protocol §2). */
+  registerLayerAck: (layerRequestId: string, resolve: (layerId: string) => void) => void;
+}
+
+/** Provenance item for a locally rendered layer (ADR-0005: every layer carries
+ *  the item it came from; locally computed images get a synthetic local item). */
+function localLayerItem(name: string, bbox: BBox): StacItem {
+  return {
+    type: "Feature",
+    id: `layer-${name}`,
+    collection: "local",
+    bbox,
+    geometry: null,
+    properties: { datetime: new Date().toISOString(), processed_by: "local", layer: name },
+    assets: {},
+  };
 }
 
 export function assembleCtx(hooks: CtxRunHooks): Ctx {
@@ -33,6 +51,37 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
   };
   const signal = abort.signal;
   const log = createLogApi({ runId: hooks.runId, post: hooks.post });
+  const map: MapApi = {
+    async addLayer(name, image, opts) {
+      checkCancel();
+      if (image.width * image.height !== image.values.length) {
+        throw new CtxError(
+          `image ${image.width}x${image.height} needs ${image.width * image.height} values, got ${image.values.length}`,
+          { code: "INVALID_INPUT", hint: "pass window.values together with window.width/height" },
+        );
+      }
+      const payload = pngLayerPayload(image.values, image.width, image.height, opts.bbox, {
+        palette: opts.palette ?? "gray",
+        ...(opts.min !== undefined ? { min: opts.min } : {}),
+        ...(opts.max !== undefined ? { max: opts.max } : {}),
+        ...(opts.opacity !== undefined ? { opacity: opts.opacity } : {}),
+      });
+      const layerRequestId = crypto.randomUUID();
+      const ack = new Promise<string>((resolve) => hooks.registerLayerAck(layerRequestId, resolve));
+      hooks.post({
+        type: "layer",
+        runId: hooks.runId,
+        layerRequestId,
+        payload,
+        item: localLayerItem(name, opts.bbox),
+        name,
+      });
+      const layerId = await ack;
+      checkCancel();
+      log.info(`layer "${name}" added as ${layerId}`, { layerId });
+      return layerId;
+    },
+  };
   const ctx: Ctx = {
     v: 1,
     capabilities: { memoryBudget: DEFAULT_MEMORY_BUDGET, stac: "earth-search-v1", raster: ["cog"] },
@@ -41,6 +90,7 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
     log,
     stac: createStacApi({ checkCancel, log, signal }),
     raster: createRasterApi({ checkCancel, log, signal, memoryBudget: DEFAULT_MEMORY_BUDGET }),
+    map,
   };
   return ctx;
 }

@@ -102,6 +102,22 @@ export function defaultRasterAsset(item: StacItem): string | undefined {
   return undefined;
 }
 
+/** STAC datetime stays lenient in the contract (docs/ctx-api.md §2 accepts an
+ *  instant or a range); the Earth Search server speaks strict RFC3339, so a
+ *  bare `YYYY-MM-DD` (or a range of them) is widened to instants. */
+export function normalizeDatetime(value: string): string {
+  const widen = (part: string): string => {
+    const trimmed = part.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return `${trimmed}T00:00:00Z`;
+    return trimmed;
+  };
+  const [open, close] = value.split("/");
+  if (close === undefined) return widen(open ?? value);
+  const from = widen(open ?? "");
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(close.trim()) ? `${close.trim()}T23:59:59Z` : close.trim();
+  return `${from}/${to}`;
+}
+
 export function createStacApi(rt: StacRuntime): StacApi {
   return {
     async search(q) {
@@ -118,7 +134,7 @@ export function createStacApi(rt: StacRuntime): StacApi {
         limit: q.limit ?? SEARCH_LIMIT_DEFAULT,
         collections: q.collections ?? [DEFAULT_COLLECTION],
       };
-      if (q.datetime !== undefined) body.datetime = q.datetime;
+      if (q.datetime !== undefined) body.datetime = normalizeDatetime(q.datetime);
       if (q.query !== undefined) body.query = q.query;
       if (q.cursor !== undefined) {
         // Opaque cursor: a JSON body-merge cursor from a previous page, or a
@@ -138,8 +154,13 @@ export function createStacApi(rt: StacRuntime): StacApi {
         throw toCtxError(e, "NETWORK");
       });
       rt.checkCancel();
-      if (!res.ok)
-        throw networkError(`earth-search /search failed: HTTP ${res.status} ${res.statusText}`);
+      if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw networkError(
+          `earth-search /search failed: HTTP ${res.status} ${res.statusText}${detail ? ` — ${detail.slice(0, 300)}` : ""}`,
+          "check bbox, datetime (RFC3339), collections and query field names",
+        );
+      }
       const payload = (await res.json().catch(() => {
         throw networkError("earth-search /search returned a non-JSON body");
       })) as {
@@ -165,6 +186,13 @@ export function createStacApi(rt: StacRuntime): StacApi {
         matched: payload.context?.matched ?? items.length,
         ...(next !== undefined ? { next } : {}),
       };
+      // Results panel bridge (M1): the shell renders stac-result rows from
+      // this log entry, so a script's search is visible without any protocol
+      // change. A dedicated `results` message is the M2 shape.
+      rt.log.info(`${items.length} of ${result.matched} scene(s) match`, {
+        kind: "stac-items",
+        items,
+      });
       return result;
     },
   };

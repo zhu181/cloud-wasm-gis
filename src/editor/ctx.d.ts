@@ -1,6 +1,6 @@
 // Hand-maintained script-facing declarations for the ctx runtime
 // (docs/worker-protocol.md §4; contract: docs/ctx-api.md, pinned v1).
-// v1 subset — grows with each milestone.
+// M1 subset — grows with each milestone.
 //
 // Injected into Monaco via addExtraLib on both language defaults
 // (editor/monaco.ts) and imported type-only by worker/runner/ctx.ts, so the
@@ -55,6 +55,7 @@ interface RasterWindow {
   width: number;
   height: number;
   transform: Float64Array; // [x0, pxW, skewX, y0, skewY, -pxH] — the window's geotransform
+  bbox: BBox; // WGS84 envelope actually covered (after clamping to the image)
   epsg: number | undefined;
   nodata: number | undefined;
 }
@@ -111,6 +112,31 @@ interface RasterApi {
   ): Promise<RasterWindow>;
 }
 
+/** One-band image produced by a run. Values are aligned with the declared
+ *  bbox: row 0 is north, column 0 is west. */
+interface MapImage {
+  values: Float64Array | ArrayLike<number>;
+  width: number;
+  height: number;
+}
+
+interface MapApi {
+  /** Renders an image to a PNG in the worker and hands it to the main thread,
+   *  which mounts it as a map layer. Resolves with the layer id once the layer
+   *  is on the map (the protocol round-trip, worker-protocol §2). */
+  addLayer(
+    name: string,
+    image: MapImage,
+    opts: {
+      bbox: BBox; // where the pixels go, WGS84 — use window.bbox
+      palette?: "ndvi" | "gray"; // default "gray"
+      min?: number; // default: palette-dependent (ndvi −1..1, gray from data)
+      max?: number;
+      opacity?: number; // 0..1, default 1
+    },
+  ): Promise<string>;
+}
+
 interface Ctx {
   readonly v: 1;
   readonly capabilities: { memoryBudget: number; stac: string; raster: string[] };
@@ -121,6 +147,7 @@ interface Ctx {
   readonly log: LogApi;
   readonly stac: StacApi;
   readonly raster: RasterApi;
+  readonly map: MapApi;
 }
 
 declare global {
@@ -137,6 +164,8 @@ export type {
   GeoJSONGeometry,
   ItemCollection,
   LogApi,
+  MapApi,
+  MapImage,
   RasterApi,
   RasterWindow,
   StacApi,

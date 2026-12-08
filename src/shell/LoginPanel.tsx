@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BackendConfig } from "./backend-config.ts";
-import { isTokenExpired, normalizePastedToken } from "./token.ts";
+import type { BackendConfig } from "../backend-config.ts";
+import { isTokenExpired, normalizePastedToken } from "../token.ts";
 
 // Login panel — ADR-0010 (paste box, always available) + ADR-0011 (broker button
 // when a backend is configured). The token lands in the parent's memory and is

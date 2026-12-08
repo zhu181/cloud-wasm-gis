@@ -138,6 +138,28 @@ Rules the implementation must honour:
   script forgets (§9).
 - `readBand` is blocking: it returns a plain `Float64Array` copy that survives the handle.
 
+## 3b. `ctx.map` — layers produced by a run
+
+```ts
+interface MapImage { values: Float64Array | ArrayLike<number>; width: number; height: number; }
+
+interface MapApi {
+  addLayer(
+    name: string,
+    image: MapImage,
+    opts: { bbox: BBox; palette?: "ndvi" | "gray"; min?: number; max?: number; opacity?: number },
+  ): Promise<string>;                        // resolves with the main-thread layer id
+}
+```
+
+- Values are row-major, north-up; `bbox` says where the pixels go in WGS84 — pass `window.bbox`, which is the
+  window's **actual** extent after clamping to the image (not the requested bbox).
+- `NaN` renders transparent (nodata and 0-denominator NDVI land here).
+- The worker colour-maps and encodes a PNG, posts the `layer` message (§ worker-protocol), and resolves once the
+  main thread acks with `layerAdded` (worker-protocol §2). The layer registry is main-side (worker-protocol §3).
+- `palette: "ndvi"` fixes the scale to −1..1; `"gray"` (default) stretches to the data range unless `min`/`max`
+  are given. Returned layer ids are opaque strings for `ctx.log` and later removal.
+
 ## 4. `ctx.vector`
 
 ```ts

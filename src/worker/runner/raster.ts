@@ -7,6 +7,7 @@
 // bbox (WGS84, reprojected to the raster CRS) → per-tile reads →
 // band-separate Float64 values, all cancel-aware and budget-checked.
 
+import { transformBounds } from "@developmentseed/proj";
 import { GeoTIFF } from "@developmentseed/geotiff";
 import type { RasterArray } from "@developmentseed/geotiff";
 import type { LogApi, RasterApi, RasterWindow } from "../../editor/ctx.d.ts";
@@ -181,14 +182,37 @@ async function windowFromTiff(
   const [ta, tb, tc, td, te, tf] = raster.transform;
   const x0 = ta * colOff + tb * rowOff + tc;
   const y0 = td * colOff + te * rowOff + tf;
+  const transform = Float64Array.from([x0, ta, tb, y0, td, te]);
   return {
     values: toBandFloat64(raster, 0),
     width,
     height,
-    transform: Float64Array.from([x0, ta, tb, y0, td, te]),
+    transform,
+    bbox: windowBbox4326(transform, width, height, crs),
     epsg: crs?.epsg,
     nodata: raster.nodata === null ? undefined : raster.nodata,
   };
+}
+
+/** WGS84 envelope of a pixel window, from its geotransform (the window's
+ *  actual extent after clamping — not the requested bbox). */
+function windowBbox4326(
+  t: Float64Array,
+  width: number,
+  height: number,
+  crs: { isGeographic: boolean; projectTo4326: (x: number, y: number) => [number, number] } | null,
+): BBox {
+  const [x0, ta, tb, y0, td, te] = t as unknown as [number, number, number, number, number, number];
+  const x1 = x0 + ta * width + tb * height;
+  const y1 = y0 + td * width + te * height;
+  const west = Math.min(x0, x1);
+  const east = Math.max(x0, x1);
+  const north = Math.max(y0, y1);
+  const south = Math.min(y0, y1);
+  if (crs === null || crs.isGeographic) {
+    return [west, south, east, north];
+  }
+  return transformBounds(crs.projectTo4326, west, south, east, north, { densifyPts: 8 });
 }
 
 async function windowFromBytes(

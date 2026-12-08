@@ -3,10 +3,9 @@ import { expect, test } from "@playwright/test";
 /**
  * Star-chain smoke: bbox → Sentinel-2 → COG → NDVI → layer present (M1).
  *
- * ── BLOCKED ON M1 UI ─────────────────────────────────────────────────────────
- * The M1 UI does not exist yet, so the whole suite below is skipped. When M1
- * lands, change the single word `test.describe.skip` below to `test.describe`
- * — nothing else needs to change — and the spec runs as written.
+ * ── ENABLED WITH M1 ──────────────────────────────────────────────────────────
+ * The M1 UI (src/shell, src/map, src/editor) ships this spec's data-testid
+ * contract, so the suite runs against the real network.
  *
  * ── data-testid contract (what M1 must ship) ────────────────────────────────
  * This spec asserts ONLY against the ids below; no text or CSS selectors.
@@ -53,7 +52,7 @@ import { expect, test } from "@playwright/test";
  * reference-machine measurement — see `docs/acceptance.md` §2. This spec does
  * print the measured duration so a manual run yields the evidence for free.
  */
-test.describe.skip("star chain (M1) — blocked on M1 UI", () => {
+test.describe("star chain (M1)", () => {
   test("bbox → Sentinel-2 → COG → NDVI → layer present", async ({ page }) => {
     test.setTimeout(300_000);
 
