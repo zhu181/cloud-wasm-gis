@@ -71,7 +71,9 @@ type CtxErrorCode =
   | "OPONEO_AUTH"
   | "QUOTA"
   | "CANCELED"
-  | "INTERNAL";
+  | "INTERNAL"
+  | "UNSUPPORTED" // ctx.run id outside V1ToolId (ctx-api §5, §10.7)
+  | "EMPTY_RESULT"; // a tool that should have written a file wrote none (§10.7)
 
 class CtxError extends Error {
   code: CtxErrorCode;
@@ -137,6 +139,44 @@ interface MapApi {
   ): Promise<string>;
 }
 
+/** The v1 kernel surface: five curated geolibre-wasm tools (ctx-api §5). */
+type V1ToolId =
+  | "raster_calculator"
+  | "reproject_raster"
+  | "extract_cog_subset"
+  | "clip_raster_to_polygon"
+  | "raster_summary_stats";
+
+interface ToolResult {
+  exitCode: number; // 0 on success; a non-zero exit throws TOOL_FAILED instead
+  stdout: string[]; // the tool's console lines, in order
+  files: Record<string, ArrayBuffer>; // output files, keyed by path relative to /work
+  item: StacItem; // provenance: assets point at `local://<runId>/<path>`
+}
+
+interface RunApi {
+  /** The allowlist with the kernel's own one-line summaries. */
+  listTools(): Promise<{ id: V1ToolId; summary: string }[]>;
+  /** Runs one allowlisted tool. `input` keys are written under /work — address
+   *  them as /work/<key> in args. Missing --output is injected (§10.7). */
+  tool(
+    id: V1ToolId,
+    opts?: { args?: string[]; input?: Record<string, ArrayBuffer> },
+  ): Promise<ToolResult>;
+  /** Cell-by-cell band math: 'nir'/'red' in `expression` refer to `inputs` keys. */
+  rasterCalculator(q: {
+    expression: string;
+    inputs: Record<string, ArrayBuffer>; // band name → COG bytes
+    output?: string; // file name, default "calculator.tif"
+    /** @deprecated ignored — georeferencing comes from the input COGs. */
+    epsg?: number;
+    /** @deprecated ignored — see epsg. */
+    transform?: Float64Array;
+    /** @deprecated ignored — set NoData on the inputs instead. */
+    nodata?: number;
+  }): Promise<CogBytes>;
+}
+
 interface Ctx {
   readonly v: 1;
   readonly capabilities: { memoryBudget: number; stac: string; raster: string[] };
@@ -148,6 +188,7 @@ interface Ctx {
   readonly stac: StacApi;
   readonly raster: RasterApi;
   readonly map: MapApi;
+  readonly run: RunApi;
 }
 
 declare global {
@@ -168,6 +209,9 @@ export type {
   MapImage,
   RasterApi,
   RasterWindow,
+  RunApi,
   StacApi,
   StacItem,
+  ToolResult,
+  V1ToolId,
 };

@@ -32,6 +32,14 @@ const implemented = [
   "Ctx",
   "CtxError",
   "CtxErrorCode",
+  // M2 slice 1 — ctx.run (docs/ctx-api.md §5)
+  "run",
+  "listTools",
+  "tool",
+  "rasterCalculator",
+  "RunApi",
+  "ToolResult",
+  "V1ToolId",
 ];
 
 const errorCodes = [
@@ -46,6 +54,8 @@ const errorCodes = [
   "QUOTA",
   "CANCELED",
   "INTERNAL",
+  "UNSUPPORTED",
+  "EMPTY_RESULT",
 ];
 
 describe("ctx.d.ts drift guard", () => {

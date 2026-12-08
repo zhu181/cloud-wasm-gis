@@ -74,7 +74,9 @@ export type CtxErrorCode =
   | "OPONEO_AUTH"
   | "QUOTA"
   | "CANCELED"
-  | "INTERNAL";
+  | "INTERNAL"
+  | "UNSUPPORTED"
+  | "EMPTY_RESULT";
 
 export interface ErrorPayload {
   code: CtxErrorCode;

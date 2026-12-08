@@ -15,7 +15,7 @@ Three instruments, one per question the prototype must answer:
 
 ## 1. Automated: the Playwright smoke specs
 
-Two specs live in `tests/`, run by the existing `vp`-managed Playwright setup
+Three specs live in `tests/`, run by the existing `vp`-managed Playwright setup
 (`npm run test:e2e`; config in `playwright.config.ts`, dev server locally,
 `vp preview` of the built artifact in CI):
 
@@ -27,6 +27,12 @@ Two specs live in `tests/`, run by the existing `vp`-managed Playwright setup
   contract M1 must implement (`map`, `draw-bbox`, `stac-results`,
   `stac-result[data-item-id]`, `script-editor`, `run-button`, `run-error`,
   `layer-panel`, `layer-item[data-name][data-provenance]`).
+- `tests/kernel.spec.ts` (M2 slice 1) — the shipping path for `ctx.run`: the
+  worker fetches both geolibre-wasm binaries from
+  `public/vendor/geolibre-wasm-<version>/`, instantiates them, lists the
+  allowlist, and runs one guest tool (`raster_summary_stats`) over a 2x2 COG
+  inlined as base64. It asserts the loader's own "analysis kernel ready" line,
+  so a wasm that failed to instantiate fails the spec.
 
 **No-flake waiting on real network fetches** (full rationale in the spec
 header): every stage awaits an explicit observable — result rows, the layer

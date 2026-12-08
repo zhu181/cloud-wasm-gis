@@ -6,6 +6,7 @@
 import type { Ctx, MapApi } from "../../editor/ctx.d.ts";
 import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
+import { createRunApi } from "./kernel.ts";
 import { createLogApi } from "./log.ts";
 import { pngLayerPayload } from "./map.ts";
 import { createRasterApi } from "./raster.ts";
@@ -83,6 +84,7 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
     },
   };
   const ctx: Ctx = {
+    run: createRunApi({ checkCancel, log, runId: hooks.runId }),
     v: 1,
     capabilities: { memoryBudget: DEFAULT_MEMORY_BUDGET, stac: "earth-search-v1", raster: ["cog"] },
     signal,

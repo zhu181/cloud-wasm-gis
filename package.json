@@ -5,11 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
+    "predev": "node scripts/vendor-wasm.mjs",
     "build": "tsc -b && vp build",
+    "prebuild": "node scripts/vendor-wasm.mjs",
     "preview": "vp preview",
     "check": "vp check",
     "test": "vp test run",
-    "test:e2e": "vp exec playwright test"
+    "pretest": "node scripts/vendor-wasm.mjs",
+    "test:e2e": "vp exec playwright test",
+    "vendor:wasm": "node scripts/vendor-wasm.mjs"
   },
   "dependencies": {
     "@cogeotiff/core": "9.5.0",
@@ -18,6 +22,7 @@
     "@developmentseed/deck.gl-raster": "^0.10.0",
     "@developmentseed/geotiff": "0.10.0",
     "@monaco-editor/react": "^4.7.0",
+    "geolibre-wasm": "1.9.0",
     "maplibre-gl": "6.21.0",
     "monaco-editor": "^0.58.0",
     "react": "^19.3.1",

@@ -207,6 +207,29 @@ interface RunApi {
 
 `tool()` is an escape hatch inside the allowlist, not a general bridge. Opening the full suite is a later decision with its own ADR; a script that reaches for an id outside the five gets `UNSUPPORTED` at contract level rather than an empty `files` map at runtime.
 
+**Status (M2 slice 1): `ctx.run` is implemented; `ctx.plugin` is slice 2.** `src/worker/runner/kernel.ts` loads
+`geolibre-wasm` 1.9.0 lazily on the first `ctx.run` call — neither wasm is fetched before that, so the M1 page
+weight and the 2 s budget are unchanged. Amendments this slice pinned in the code:
+
+- **Two error codes were missing from §9** and are now part of the union: `UNSUPPORTED` (an id outside
+  `V1ToolId`) and `EMPTY_RESULT` (a tool that should have written a file wrote none). `ctx-api.md` §9, the d.ts
+  and the worker protocol carry the same 13.
+- **The output-injection rule (§10.7) exempts `raster_summary_stats`**: it returns statistics on stdout and takes
+  no `--output`. Every other allowlisted id gets `--output=/work/<id>.tif` injected when the caller omits one, and
+  throws `EMPTY_RESULT` if the harvest is still empty.
+- **`rasterCalculator`'s `epsg` / `transform` / `nodata` are accepted and ignored** (they are `@deprecated` in the
+  d.ts): the kernel takes georeferencing from the input COGs and has no parameter to override it. Passing them
+  logs a warning instead of silently dropping the caller's intent.
+- **Tool output is not memory-budgeted.** §9's `memoryBudget` counts `RasterHandle`s and `CogBytes`; bytes handed
+  to the kernel live in its own linear memory, which exposes no cap. Tool output bytes count when they come back
+  as `files` (they are ordinary `ArrayBuffer`s).
+- **Provenance**: tool output is `processed_by: "local"` (it is our kernel, not a user's plugin), and each produced
+  file is an asset with href `local://<runId>/<path>` — provenance, not a fetchable address. The bytes are in
+  `files`.
+- **Assets live in `public/vendor/geolibre-wasm-<version>/`** (copied from `node_modules` by
+  `scripts/vendor-wasm.mjs`, run by `predev` / `prebuild` / `pretest`) because the package's `exports` map does not
+  expose its wasm files to the bundler.
+
 interface PluginResult {
   code: number;                              // return of wasi.start(); -1 when it trapped
   stdout: string[]; stderr: string[];
@@ -286,7 +309,8 @@ not a security boundary, since `Function` constructor escape is possible. Stated
 ```ts
 type CtxErrorCode =
   | "INVALID_INPUT" | "NOT_FOUND" | "NETWORK" | "RANGE_UNSUPPORTED" | "DECODE"
-  | "TOOL_FAILED" | "PLUGIN_TRAP" | "OPONEO_AUTH" | "QUOTA" | "CANCELED" | "INTERNAL";
+  | "TOOL_FAILED" | "PLUGIN_TRAP" | "OPONEO_AUTH" | "QUOTA" | "CANCELED" | "INTERNAL"
+  | "UNSUPPORTED" | "EMPTY_RESULT";   // §10.7: non-allowlist id; silent-success tool
 
 class CtxError extends Error {
   code: CtxErrorCode;

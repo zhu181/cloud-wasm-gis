@@ -200,7 +200,7 @@ export default function App() {
             }}
           />
           {logs.length > 0 ? (
-            <details className="panel console">
+            <details className="panel console" data-testid="console">
               <summary>Console ({logs.length})</summary>
               <pre>{logs.slice(-40).join("\n")}</pre>
             </details>
