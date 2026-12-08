@@ -64,7 +64,7 @@ let kernelPromise: Promise<Kernel> | null = null;
 let libPromise: Promise<typeof import("geolibre-wasm")> | null = null;
 
 /** Fetches one vendored wasm binary, with the 404 message a developer needs. */
-async function fetchWasm(path: string, rt: KernelRuntime): Promise<Uint8Array<ArrayBuffer>> {
+async function fetchWasm(path: string, rt: { log: LogApi }): Promise<Uint8Array<ArrayBuffer>> {
   const url = import.meta.env.BASE_URL + path;
   let response: Response;
   try {
@@ -85,7 +85,10 @@ async function fetchWasm(path: string, rt: KernelRuntime): Promise<Uint8Array<Ar
 
 /** The lib wasm alone (6.8 MB). Georeferencing reads need it; the CLI does
  *  not, so a plugin-only run never pays for the 24 MB kernel. */
-function ensureLib(rt: KernelRuntime): Promise<typeof import("geolibre-wasm")> {
+export function ensureLib(rt: {
+  checkCancel: () => void;
+  log: LogApi;
+}): Promise<typeof import("geolibre-wasm")> {
   libPromise ??= (async () => {
     const [lib, libBytes] = await Promise.all([
       import("geolibre-wasm"),

@@ -38,6 +38,11 @@ The specs live in `tests/`, run by the existing `vp`-managed Playwright setup
 - `tests/cog-layer.spec.ts` (M2 slice 3) — `ctx.raster.load` on a live SCL
   asset, then `ctx.map.addLayer` bytes: a deck.gl canvas appears and the layer
   registry row is `kind="cog"`.
+- `tests/raster-plain-geotiff.test.ts` (M3 slice 2) — the whole-file path:
+  a striped GeoTIFF (what `save_result("GTiff")` writes) is decoded through the
+  geolibre fallback, a tiled non-COG still takes the COG reader, a WGS84 bbox
+  windows it, and an image over the memory budget is refused. Fixtures are built
+  in-repo (`tests/helpers/plain-geotiff.ts`), so this needs no token or credits.
 - `tests/login.spec.ts` (M3 slice 1) — an expired pasted token is refused from
   its `exp` claim before any request, a live one is accepted with zero
   outbound fetches, and neither lands in `localStorage`/`sessionStorage`.

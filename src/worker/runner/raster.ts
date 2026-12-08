@@ -30,6 +30,7 @@ function describeCrs(crs: unknown): string {
     return "unknown";
   }
 }
+import { ensureLib } from "./kernel.ts";
 import { bboxToCrsEnvelope, loadCrs } from "./proj.ts";
 import { HttpRangeSource } from "./range-source.ts";
 import { defaultRasterAsset, resolveAssetHref, validateBBox } from "./stac.ts";
@@ -102,8 +103,16 @@ function pickLevelIndex(levels: RasterLevel[], q: WindowQuery): number {
   return 0;
 }
 
-function levelEnvelope(level: RasterLevel): [number, number, number, number] {
-  const [a, , c, , e, f] = level.transform; // north-up: b = d = 0
+function levelEnvelope(level: {
+  width: number;
+  height: number;
+  transform: ArrayLike<number>;
+}): [number, number, number, number] {
+  // north-up: b = d = 0
+  const a = level.transform[0] ?? 0;
+  const c = level.transform[2] ?? 0;
+  const e = level.transform[4] ?? 0;
+  const f = level.transform[5] ?? 0;
   const x0 = c;
   const x1 = a * level.width + c;
   const y0 = f;
@@ -132,35 +141,45 @@ function toBandFloat64(raster: RasterArray, band: number): Float64Array {
   return out;
 }
 
-async function windowFromTiff(
-  tiff: GeoTIFF,
-  q: WindowQuery,
-  rt: RasterRuntime,
-): Promise<RasterWindow> {
-  rt.checkCancel();
-  const crs = await loadCrs(tiff.crs as Parameters<typeof loadCrs>[0]);
-  const levels = levelsFor(tiff);
-  const levelIdx = pickLevelIndex(levels, q);
-  const level = levels[levelIdx]!;
+interface Rect {
+  colOff: number;
+  rowOff: number;
+  width: number;
+  height: number;
+}
 
+/** WGS84 bbox (or the whole level) → pixel window, floored at the top-left and
+ *  ceiled at the bottom-right, clamped to the image and budget-checked. Shared
+ *  by the COG path and the whole-file plain-GTiff path. */
+function pixelWindow(
+  level: { width: number; height: number; transform: ArrayLike<number> },
+  crs: { epsg?: number | undefined; isGeographic: boolean; projectFrom4326: unknown } | null,
+  q: WindowQuery,
+  levelIdx: number,
+  rt: RasterRuntime,
+  crsLabel = "unknown",
+): Rect {
   let env: [number, number, number, number];
   if (q.bbox !== undefined) {
     validateBBox(q.bbox);
     if (crs === null || crs.epsg === undefined) {
       throw invalidInput(
-        `unsupported raster CRS (${describeCrs(tiff.crs)}): cannot place a WGS84 bbox on it`,
+        `unsupported raster CRS (${crsLabel}): cannot place a WGS84 bbox on it`,
         "supported: EPSG codes resolvable by @developmentseed/proj (UTM zones, EPSG:4326, EPSG:3857)",
       );
     }
+    const bbox = q.bbox;
     env = crs.isGeographic
-      ? [q.bbox[0], q.bbox[1], q.bbox[2], q.bbox[3]]
-      : bboxToCrsEnvelope(q.bbox, crs.projectFrom4326);
+      ? [bbox[0], bbox[1], bbox[2], bbox[3]]
+      : bboxToCrsEnvelope(bbox, crs.projectFrom4326 as (x: number, y: number) => [number, number]);
   } else {
     env = levelEnvelope(level);
   }
 
-  // Pixel window: left/top floored, right/bottom ceiled, clamped to the image.
-  const [a, , c, , e, f] = level.transform;
+  const a = level.transform[0] ?? 0;
+  const c = level.transform[2] ?? 0;
+  const e = level.transform[4] ?? 0;
+  const f = level.transform[5] ?? 0;
   const colOff = Math.max(0, Math.floor((env[0] - c) / a));
   const rowOff = Math.max(0, Math.floor((env[3] - f) / e));
   const width = Math.min(Math.ceil((env[2] - c) / a), level.width) - colOff;
@@ -173,6 +192,39 @@ async function windowFromTiff(
   if (width * height * 8 > rt.memoryBudget) {
     throw quotaError(`window ${width}x${height} exceeds the ${rt.memoryBudget} byte memory budget`);
   }
+  return { colOff, rowOff, width, height };
+}
+
+/** Geotransform of the pixel window: [x0, a, b, y0, d, e]. */
+function windowTransform(
+  levelTransform: ArrayLike<number>,
+  colOff: number,
+  rowOff: number,
+): Float64Array {
+  const ta = levelTransform[0] ?? 0;
+  const tb = levelTransform[1] ?? 0;
+  const tc = levelTransform[2] ?? 0;
+  const td = levelTransform[3] ?? 0;
+  const te = levelTransform[4] ?? 0;
+  const tf = levelTransform[5] ?? 0;
+  const x0 = ta * colOff + tb * rowOff + tc;
+  const y0 = td * colOff + te * rowOff + tf;
+  return Float64Array.from([x0, ta, tb, y0, td, te]);
+}
+
+async function windowFromTiff(
+  tiff: GeoTIFF,
+  q: WindowQuery,
+  rt: RasterRuntime,
+): Promise<RasterWindow> {
+  rt.checkCancel();
+  const crs = await loadCrs(tiff.crs as Parameters<typeof loadCrs>[0]);
+  const levels = levelsFor(tiff);
+  const levelIdx = pickLevelIndex(levels, q);
+  const level = levels[levelIdx]!;
+
+  const rect = pixelWindow(level, crs, q, levelIdx, rt, describeCrs(tiff.crs));
+  const { colOff, rowOff, width, height } = rect;
 
   rt.checkCancel();
   let raster: RasterArray;
@@ -180,16 +232,15 @@ async function windowFromTiff(
     raster = await level.read({ colOff, rowOff, width, height }, rt.signal);
   } catch (e) {
     if (e instanceof CtxError) throw e; // NETWORK / RANGE_UNSUPPORTED / QUOTA from the read path
+    // Not tiled: let windowFromBytes retry with the whole-file reader.
+    if (e instanceof Error && /not tiled/i.test(e.message)) throw e;
     if (e instanceof Error && e.name === "WindowError") {
       throw invalidInput(`window is invalid or extends outside the image: ${e.message}`);
     }
     throw toCtxError(e, "DECODE");
   }
 
-  const [ta, tb, tc, td, te, tf] = raster.transform;
-  const x0 = ta * colOff + tb * rowOff + tc;
-  const y0 = td * colOff + te * rowOff + tf;
-  const transform = Float64Array.from([x0, ta, tb, y0, td, te]);
+  const transform = windowTransform(level.transform, colOff, rowOff);
   return {
     values: toBandFloat64(raster, 0),
     width,
@@ -228,13 +279,88 @@ async function windowFromBytes(
   rt: RasterRuntime,
 ): Promise<RasterWindow> {
   rt.checkCancel();
-  let tiff: GeoTIFF;
+  // The COG reader only handles tiled images, and it may fail either when the
+  // TIFF is opened or on the first tile read. An openEO `save_result("GTiff")`
+  // asset is a striped GeoTIFF (docs/ctx-api.md §6b), so "not tiled" is the cue
+  // to decode the whole file with geolibre's reader instead of failing.
+  const notTiled = (e: unknown): boolean =>
+    /not tiled|no tiles/i.test(String((e as Error)?.message ?? e));
   try {
-    tiff = await GeoTIFF.fromArrayBuffer(bytes);
+    const tiff = await GeoTIFF.fromArrayBuffer(bytes);
+    return await windowFromTiff(tiff, q, rt);
   } catch (e) {
-    throw toCtxError(e, "DECODE");
+    if (!notTiled(e)) throw e instanceof CtxError ? e : toCtxError(e, "DECODE");
   }
-  return windowFromTiff(tiff, q, rt);
+  rt.log.debug("whole-file GTiff is not tiled; decoding it with the geolibre reader");
+  return windowFromPlainTiff(bytes, q, rt);
+}
+
+/** Whole-file decode for a GTiff the COG reader refuses (no tiles — a plain
+ *  striped GeoTIFF). geolibre-wasm parses the whole file and hands back one
+ *  f64 band; the window is sliced out in JS afterwards, so the cost is the
+ *  full image, which the memory budget already guards. */
+async function windowFromPlainTiff(
+  bytes: ArrayBuffer,
+  q: WindowQuery,
+  rt: RasterRuntime,
+): Promise<RasterWindow> {
+  rt.checkCancel();
+  const lib = await ensureLib(rt);
+  rt.checkCancel();
+
+  const reader = new lib.GeoTiffReader(new Uint8Array(bytes));
+  try {
+    const width0 = reader.width;
+    const height0 = reader.height;
+    if (width0 * height0 * 8 > rt.memoryBudget) {
+      throw quotaError(
+        `this GTiff is ${width0}x${height0}, over the ${rt.memoryBudget} byte memory budget to decode whole`,
+        "read a COG instead, or window it through the backend proxy",
+      );
+    }
+    // geolibre order is [x_origin, px_w, row_rot, y_origin, col_rot, px_h];
+    // this module works in the TIFF order [a, b, c, d, e, f].
+    const t = reader.geo_transform();
+    const transform = Float64Array.from([
+      t[1] ?? 0,
+      t[2] ?? 0,
+      t[0] ?? 0,
+      t[4] ?? 0,
+      t[5] ?? 0,
+      t[3] ?? 0,
+    ]);
+    const level = { width: width0, height: height0, transform };
+    const crs = await loadCrs(reader.epsg);
+    const { colOff, rowOff, width, height } = pixelWindow(
+      level,
+      crs,
+      q,
+      0,
+      rt,
+      describeCrs(reader.epsg ?? reader.proj_string),
+    );
+
+    rt.checkCancel();
+    const band = reader.read_band_f64(0); // row-major, whole image
+    const values = new Float64Array(width * height);
+    for (let row = 0; row < height; row++) {
+      const from = (row + rowOff) * width0 + colOff;
+      for (let col = 0; col < width; col++)
+        values[row * width + col] = band[from + col] ?? Number.NaN;
+    }
+    const winTransform = windowTransform(transform, colOff, rowOff);
+    return {
+      values,
+      width,
+      height,
+      transform: winTransform,
+      bbox: windowBbox4326(winTransform, width, height, crs),
+      epsg: crs?.epsg,
+      nodata: reader.nodata,
+    };
+  } finally {
+    reader.free();
+  }
 }
 
 export function createRasterApi(rt: RasterRuntime): RasterApi {

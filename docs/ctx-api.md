@@ -171,10 +171,11 @@ interface MapApi {
   `local://<runId>/<name>` item with `processed_by: "local"`; pass the `item` a plugin or tool returned and the
   layer panel shows `processed_by: "plugin"` with that item's assets — which is what keeps attribution intact
   for `ctx.map.addLayer("out", result.files["out.tif"], { item: result.item })`.
-- The `ArrayBuffer` overload takes COG bytes — e.g. `(await ctx.raster.load(item, { asset: "scl" })).data`, or a
-  file from `ctx.plugin.run(...).files`. The bytes go to the main thread untouched and deck.gl's `COGLayer` tiles
-  them from the file's own georeferencing, so **`bbox` cannot place a COG**: it only lands in the provenance item,
-  and no header is parsed in the worker (that would pull the 6.8 MiB lib wasm to learn something nothing reads).
+- The `ArrayBuffer` overload takes whole-file GeoTIFF bytes — e.g.
+  `(await ctx.raster.load(item, { asset: "scl" })).data`, or a file from `ctx.plugin.run(...).files`. The bytes
+  go to the main thread untouched and deck.gl's `COGLayer` tiles them from the file's own georeferencing, so
+  **`bbox` cannot place a COG**: it only lands in the provenance item, and the worker parses no header (that
+  would pull the 6.8 MiB lib wasm to learn something nothing reads at this point).
   A PNG layer without `bbox` is `INVALID_INPUT`.
 
 **Status (M2 slice 3): both `addLayer` paths are implemented.** `src/worker/runner/map.ts` prunes values into a
@@ -370,6 +371,11 @@ await ctx.map.addLayer("openEO NDVI", { values: win.values, width: win.width, he
 - `ctx.raster.window(item, …)` on a result asset is **not** the path: `window()` requires `206` and raises
   `RANGE_UNSUPPORTED` on the blocked preflight instead of silently downloading the whole file (§3).
 - The result is a plain GTiff, not a COG, so it cannot go to the deck.gl path: values → PNG layer (§3b).
+- "Not a COG" is literal: `save_result("GTiff")` writes a **striped** GeoTIFF, and the tiled-only COG reader
+  (`@cogeotiff`) refuses it with *Tiff is not tiled*. `window(bytes)` therefore falls back to geolibre-wasm's
+  whole-file `GeoTiffReader` (first use loads the 6.8 MB lib wasm; then it decodes all bands and the window is
+  sliced in JS). A tiled non-COG GTiff still takes the COG reader. `tests/raster-plain-geotiff.test.ts` pins
+  both branches against fixtures built in-repo, so the chain is proven without CDSE credits.
 - A windowed read of results needs the optional thin backend's `/api/fetch` range proxy
   (`docs/thin-backend.md`, ADR-0011). Scripts that must stay backend-free use the whole-file path above.
 

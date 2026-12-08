@@ -41,4 +41,5 @@ export const rangeUnsupported = (message: string, hint?: string): CtxError =>
 export const decodeError = (message: string, hint?: string): CtxError =>
   new CtxError(message, { code: "DECODE", hint });
 
-export const quotaError = (message: string): CtxError => new CtxError(message, { code: "QUOTA" });
+export const quotaError = (message: string, hint?: string): CtxError =>
+  new CtxError(message, { code: "QUOTA", hint });
