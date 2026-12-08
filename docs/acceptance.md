@@ -15,7 +15,7 @@ Three instruments, one per question the prototype must answer:
 
 ## 1. Automated: the Playwright smoke specs
 
-Three specs live in `tests/`, run by the existing `vp`-managed Playwright setup
+The specs live in `tests/`, run by the existing `vp`-managed Playwright setup
 (`npm run test:e2e`; config in `playwright.config.ts`, dev server locally,
 `vp preview` of the built artifact in CI):
 
@@ -33,6 +33,14 @@ Three specs live in `tests/`, run by the existing `vp`-managed Playwright setup
   allowlist, and runs one guest tool (`raster_summary_stats`) over a 2x2 COG
   inlined as base64. It asserts the loader's own "analysis kernel ready" line,
   so a wasm that failed to instantiate fails the spec.
+- `tests/plugin.spec.ts` (M2 slice 2) — a real wasm module dropped in, run
+  against `/work`, its output file rendered.
+- `tests/cog-layer.spec.ts` (M2 slice 3) — `ctx.raster.load` on a live SCL
+  asset, then `ctx.map.addLayer` bytes: a deck.gl canvas appears and the layer
+  registry row is `kind="cog"`.
+- `tests/login.spec.ts` (M3 slice 1) — an expired pasted token is refused from
+  its `exp` claim before any request, a live one is accepted with zero
+  outbound fetches, and neither lands in `localStorage`/`sessionStorage`.
 
 **No-flake waiting on real network fetches** (full rationale in the spec
 header): every stage awaits an explicit observable — result rows, the layer
