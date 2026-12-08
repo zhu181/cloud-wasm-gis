@@ -143,15 +143,24 @@ The two sides are peers with disjoint state; nothing is duplicated except the to
 | wasm kernel, handles, memory budget | **Worker** | `RasterHandle`/`CogBytes` counting (ctx-api §9) is invisible to main; at run end the worker disposes everything (ctx-api §10 rule 5). |
 | Run queue / cancellation state / openEO job handles | **Worker** | Serial, one active run (ADR-0004). openEO `JobHandle` state machines live in the worker too. |
 
-**Layer-handle flow.** `ctx.map.addLayer(payload, { name, style })` inside a script resolves to a `LayerHandle` like this:
+**Layer-handle flow.** `ctx.map.addLayer(name, imageOrBytes, opts)` inside a script resolves with the layer id like this:
 
 ```
-script:  await ctx.map.addLayer(cogBytes, { name: "NDVI" })
+script:  await ctx.map.addLayer("SCL", cogBytes)                 // or an image + opts.bbox
 worker:  layer      { runId, layerRequestId: L1, payload: { kind: "cog", bytes } [transfer], item, name }
-main:    map/render.ts adapts bytes → COGLayer; map/layers.ts registers  layerId
+main:    map/render.ts hands the bytes to a deck.gl COGLayer; map/layers.ts registers layerId
 main:    layerAdded { runId, layerRequestId: L1, layerId: "lyr_7" }         [no transfer]
-worker:  resolves the script's promise with LayerHandle { id: "lyr_7", item }
+worker:  resolves the script's promise with "lyr_7"
 ```
+
+- The `layer` payload is chosen on the worker by the argument: an `ArrayBuffer` becomes `cog` **verbatim**
+  (transferred, never decoded there — main-side deck.gl tiles it from the file's own georeferencing), while a
+  `MapImage` becomes `png` (the worker colour-maps and encodes it; main mounts it as a MapLibre image source at
+  `bbox`, which is therefore mandatory). A COG layer's provenance `item.bbox` is whatever the script passed as
+  `opts.bbox` and `[0,0,0,0]` when it passed none: reading the header to fill it would pull the lib wasm for a
+  field nothing downstream reads.
+- `@deck.gl/mapbox` and `@developmentseed/deck.gl-geotiff` are imported lazily on the first COG layer and never
+  in the first paint (they would roughly double the initial bundle for a feature most runs do not touch).
 
 - The `LayerHandle` is an **opaque id**, not a reference: wasm memory stays in the worker, map objects stay on main; the handle is only a correlation key for `ctx.map.removeLayer(id)` (which follows the same request/ack shape) and for the layer panel's remove buttons (main-side registry lookup, then a `removeLayer` command if the worker must forget it too).
 - If the run is cancelled after some `layerAdded` acks, those layers stay (ctx-api §7); pending, unacked `layer` requests at cancel time are dropped and their promises reject with `CANCELED`.

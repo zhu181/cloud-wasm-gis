@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { setScript } from "./helpers/script.ts";
 
 /**
  * ctx.plugin in a real browser (docs/ctx-api.md §5, M2 slice 2).
@@ -34,10 +35,8 @@ test("an uploaded plugin runs, and its trap is reported as a result", async ({ p
   });
   await expect(page.getByTestId("plugin-list")).toContainText("empty.wasm");
 
-  const editor = page.getByTestId("script-editor");
-  await editor.click();
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText(
+  await setScript(
+    page,
     'const result = await ctx.plugin.run("empty.wasm", { tool: "anything" });\n' +
       'ctx.log.info("trap:" + result.trap + " code:" + result.code);\n',
   );

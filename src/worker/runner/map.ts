@@ -205,6 +205,15 @@ function adler32(data: Uint8Array): number {
   return ((b << 16) | a) >>> 0;
 }
 
+/** The `layer` payload for COG bytes a script holds (protocol §2 `cog`).
+ *  No bbox: the file carries its own georeferencing and the main thread's
+ *  COGLayer reprojects from it, so nothing has to be parsed here — which is
+ *  what keeps a COG layer from pulling the 6.8 MB lib wasm just to look at a
+ *  header. */
+export function cogLayerPayload(bytes: ArrayBuffer): LayerPayload {
+  return { kind: "cog", bytes };
+}
+
 /** The `layer` payload for one rendered image (protocol §2). */
 export function pngLayerPayload(
   values: Float64Array | ArrayLike<number>,

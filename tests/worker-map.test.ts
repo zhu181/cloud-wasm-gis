@@ -142,4 +142,65 @@ describe("ctx.map.addLayer round-trip (worker-protocol §2)", () => {
     const log = posted.find((msg) => msg.type === "log" && msg.message.includes("acked"));
     expect(log?.type === "log" ? log.message : "").toContain("layer-1");
   });
+
+  it("posts COG bytes as a cog payload, with no header parsing in the worker", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    const cog = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+    bus.handle({
+      type: "run",
+      runId: "r-cog",
+      code: `
+        const bytes = new Uint8Array([73, 73, 42, 0, 8, 0, 0, 0]).buffer;
+        const id = await ctx.map.addLayer("COG", bytes);
+        ctx.log.info("acked " + id);
+      `,
+    });
+
+    const deadline = Date.now() + 2000;
+    let layer = posted.find((msg) => msg.type === "layer");
+    while (layer === undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      layer = posted.find((msg) => msg.type === "layer");
+    }
+    if (layer?.type !== "layer" || layer.payload.kind !== "cog") {
+      throw new Error("expected a cog layer payload");
+    }
+    // Byte-for-byte, no re-encode: deck.gl opens exactly what the script held.
+    expect([...new Uint8Array(layer.payload.bytes)]).toEqual([...cog]);
+    // No bbox given and nothing parsed: the provenance item is left empty
+    // rather than pulling the lib wasm just to read a header.
+    expect(layer.item.bbox).toEqual([0, 0, 0, 0]);
+    expect(layer.name).toBe("COG");
+
+    bus.handle({
+      type: "layerAdded",
+      runId: "r-cog",
+      layerRequestId: layer.layerRequestId,
+      layerId: "layer-cog",
+    });
+    const done = Date.now() + 2000;
+    while (!posted.some((msg) => msg.type === "result") && Date.now() < done) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(posted.some((msg) => msg.type === "result")).toBe(true);
+  });
+
+  it("rejects a PNG layer with no bbox — only COG bytes place themselves", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    bus.handle({
+      type: "run",
+      runId: "r-nobbox",
+      code: `await ctx.map.addLayer("X", { values: new Float64Array([1]), width: 1, height: 1 }, {});`,
+    });
+
+    const deadline = Date.now() + 2000;
+    let error = posted.find((msg) => msg.type === "error");
+    while (error === undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      error = posted.find((msg) => msg.type === "error");
+    }
+    expect(error?.type === "error" ? error.error.code : null).toBe("INVALID_INPUT");
+  });
 });

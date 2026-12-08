@@ -9,7 +9,8 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
 import type { BBox } from "../worker/protocol.ts";
-import type { MapLayer } from "./layers.ts";
+import type { CogLayer, MapLayer, PngLayer } from "./layers.ts";
+import type { CogRenderTarget } from "./render.ts";
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
@@ -37,6 +38,10 @@ export interface MapViewProps {
 export function MapView({ drawing, onBbox, layers }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  /** deck.gl overlay for COG layers: created on first use, replaced never. */
+  const cogRef = useRef<CogRenderTarget | null>(null);
+  const cogCreating = useRef(false);
+  const cogWanted = useRef<readonly CogLayer[]>([]);
   const drawingRef = useRef(drawing);
   const onBboxRef = useRef(onBbox);
   drawingRef.current = drawing;
@@ -149,13 +154,14 @@ export function MapView({ drawing, onBbox, layers }: MapViewProps) {
     }
   }, [drawing]);
 
-  // Mount/remove worker layers; the registry (props.layers) is the truth.
+  // Mount/remove PNG layers; the registry (props.layers) is the truth.
   useEffect(() => {
     const map = mapRef.current;
     if (map === null) return;
+    const pngLayers = layers.filter((layer): layer is PngLayer => layer.kind === "png");
 
     const apply = () => {
-      const present = new Set(layers.map((layer) => layer.id));
+      const present = new Set(pngLayers.map((layer) => layer.id));
       for (const styleLayer of map.getStyle().layers ?? []) {
         if (!styleLayer.id.startsWith("layer-")) continue;
         const id = styleLayer.id.slice("layer-".length);
@@ -164,7 +170,7 @@ export function MapView({ drawing, onBbox, layers }: MapViewProps) {
           if (map.getSource(styleLayer.id) !== undefined) map.removeSource(styleLayer.id);
         }
       }
-      for (const layer of layers) {
+      for (const layer of pngLayers) {
         const sourceId = `layer-${layer.id}`;
         const coords: [[number, number], [number, number], [number, number], [number, number]] = [
           [layer.bbox[0], layer.bbox[3]],
@@ -190,6 +196,41 @@ export function MapView({ drawing, onBbox, layers }: MapViewProps) {
     if (map.isStyleLoaded()) apply();
     else map.once("load", apply);
   }, [layers]);
+
+  // COG layers go to deck.gl (map/render.ts): the file carries its own
+  // georeferencing, so there is nothing to place — the layer reprojects on the
+  // GPU. deck.gl is imported on first use, so a PNG-only session never loads it.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map === null) return;
+    cogWanted.current = layers.filter((layer): layer is CogLayer => layer.kind === "cog");
+    const wanted = cogWanted.current;
+
+    if (wanted.length === 0) {
+      cogRef.current?.setLayers([]);
+      return;
+    }
+    if (cogRef.current !== null) {
+      cogRef.current.setLayers(wanted);
+      return;
+    }
+    if (cogCreating.current) return; // the in-flight creation flushes cogWanted
+    cogCreating.current = true;
+    void import("./render.ts")
+      .then((module) => module.createCogOverlay(map))
+      .then((target) => {
+        cogRef.current = target;
+        target.setLayers(cogWanted.current);
+      });
+  }, [layers]);
+
+  useEffect(
+    () => () => {
+      cogRef.current?.destroy();
+      cogRef.current = null;
+    },
+    [],
+  );
 
   return <div className="map" data-testid="map" ref={containerRef} />;
 }

@@ -107,7 +107,7 @@ interface RasterApi {
     asset?: string;                          // default "visual" | first raster asset
     window?: BBox;                           // -> CogStream path
     level?: number;                          // overview index; inferred from window size
-  }): Promise<CogBytes>;
+  }): Promise<CogBytes>;                     // today: whole-file `{ asset }` only
 
   /** Open in-memory COG bytes. Synchronous underlying call; the wasm handle must be disposed. */
   open(bytes: CogBytes | ArrayBuffer): RasterHandle;
@@ -149,6 +149,9 @@ interface MapApi {
     image: MapImage,
     opts: { bbox: BBox; palette?: "ndvi" | "gray"; min?: number; max?: number; opacity?: number },
   ): Promise<string>;                        // resolves with the main-thread layer id
+
+  /** COG bytes are drawn on the GPU, not re-encoded into a PNG. */
+  addLayer(name: string, cog: ArrayBuffer, opts?: { bbox?: BBox; opacity?: number }): Promise<string>;
 }
 ```
 
@@ -159,6 +162,17 @@ interface MapApi {
   main thread acks with `layerAdded` (worker-protocol §2). The layer registry is main-side (worker-protocol §3).
 - `palette: "ndvi"` fixes the scale to −1..1; `"gray"` (default) stretches to the data range unless `min`/`max`
   are given. Returned layer ids are opaque strings for `ctx.log` and later removal.
+- The `ArrayBuffer` overload takes COG bytes — e.g. `(await ctx.raster.load(item, { asset: "scl" })).data`, or a
+  file from `ctx.plugin.run(...).files`. The bytes go to the main thread untouched and deck.gl's `COGLayer` tiles
+  them from the file's own georeferencing, so **`bbox` cannot place a COG**: it only lands in the provenance item,
+  and no header is parsed in the worker (that would pull the 6.8 MiB lib wasm to learn something nothing reads).
+  A PNG layer without `bbox` is `INVALID_INPUT`.
+
+**Status (M2 slice 3): both `addLayer` paths are implemented.** `src/worker/runner/map.ts` prunes values into a
+PNG (`renderPng`) or wraps bytes as a `cog` payload; `src/map/render.ts` lazily loads `@deck.gl/mapbox` +
+`@developmentseed/deck.gl-geotiff` on the first COG layer (never in the first paint) and mounts one
+`MapboxOverlay` over MapLibre. `ctx.raster.load` exists only in its whole-file `{ asset }` form — its
+`window`/`level` variants need the CogStream path that `ctx.raster.window` already covers for reading.
 
 ## 4. `ctx.vector`
 

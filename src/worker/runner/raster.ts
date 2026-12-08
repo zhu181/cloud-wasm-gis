@@ -12,7 +12,14 @@ import { GeoTIFF } from "@developmentseed/geotiff";
 import type { RasterArray } from "@developmentseed/geotiff";
 import type { LogApi, RasterApi, RasterWindow } from "../../editor/ctx.d.ts";
 import type { BBox, CogBytes, StacItem } from "../protocol.ts";
-import { CtxError, invalidInput, notFound, quotaError, toCtxError } from "./errors.ts";
+import {
+  CtxError,
+  invalidInput,
+  networkError,
+  notFound,
+  quotaError,
+  toCtxError,
+} from "./errors.ts";
 
 /** Human-safe rendering of a COG's crs field (EPSG number | PROJJSON | WKT). */
 function describeCrs(crs: unknown): string {
@@ -232,6 +239,45 @@ async function windowFromBytes(
 
 export function createRasterApi(rt: RasterRuntime): RasterApi {
   return {
+    async load(item, opts = {}) {
+      rt.checkCancel();
+      const assetKey = opts.asset ?? defaultRasterAsset(item);
+      if (assetKey === undefined) {
+        throw notFound(
+          `item ${item.id} has no raster asset to load`,
+          'pass asset: "visual" (or another key from item.assets)',
+        );
+      }
+      const extra = opts as { window?: unknown; level?: unknown };
+      if (extra.window !== undefined || extra.level !== undefined) {
+        // The whole-file fetch is the only path this slice implements; the
+        // bbox/overview variant needs CogStream, which ctx.raster.window
+        // already covers for reading.
+        throw new CtxError("load({ window, level }) is not implemented yet", {
+          code: "UNSUPPORTED",
+          hint: "use ctx.raster.window(item, { bbox }) to read only what covers the AOI",
+        });
+      }
+      const href = resolveAssetHref(item, assetKey);
+      rt.log.info(`loading ${assetKey} of ${item.id}`, { href });
+      const res = await fetch(href, { signal: rt.signal }).catch((e: unknown) => {
+        throw toCtxError(e, "NETWORK");
+      });
+      if (!res.ok)
+        throw networkError(
+          `HTTP ${res.status} ${res.statusText} fetching ${href}`,
+          "the CDN may be rate-limiting; retry in a moment",
+        );
+      const data = await res.arrayBuffer();
+      if (data.byteLength > rt.memoryBudget) {
+        throw quotaError(
+          `${assetKey} of ${item.id} is ${(data.byteLength / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
+        );
+      }
+      rt.checkCancel();
+      return { data, item, bytes: data.byteLength };
+    },
+
     async window(source, q = {}) {
       rt.checkCancel();
       if (source instanceof ArrayBuffer) return windowFromBytes(source, q, rt);

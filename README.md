@@ -13,6 +13,10 @@ NDVI layer in the browser, plus two local wasm surfaces under the script's `ctx`
 - `ctx.plugin` — drop your own wasm32-wasip1 module with "Add .wasm" and run it against `/work`;
   a hung plugin is killed by replacing the worker (30 s budget).
 
+Layers come in two shapes: an image becomes a PNG painted as a MapLibre image source, and COG bytes
+(`ctx.raster.load(...).data` or a plugin output file) go straight to deck.gl's `COGLayer`, which
+tiles them from the file's own georeferencing — deck.gl is loaded lazily, on the first COG layer.
+
 The openEO chain (M3) is not wired yet.
 
 ## Commands

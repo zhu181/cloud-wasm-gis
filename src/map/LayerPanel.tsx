@@ -18,6 +18,7 @@ export function LayerPanel({ layers }: LayerPanelProps) {
               key={layer.id}
               data-testid="layer-item"
               data-name={layer.name}
+              data-kind={layer.kind}
             >
               <span className="row-title">{layer.name}</span>
               <span className="row-meta">

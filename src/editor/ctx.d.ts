@@ -112,6 +112,11 @@ interface RasterApi {
       size?: number; // target longest edge in px; picks the overview
     },
   ): Promise<RasterWindow>;
+
+  /** Whole-file fetch of one asset's COG bytes — the road to
+   *  `ctx.map.addLayer(name, bytes)`. Costs the whole file, so `window()` stays
+   *  the default read path (ctx-api §3). */
+  load(item: StacItem, opts?: { asset?: string }): Promise<CogBytes>;
 }
 
 /** One-band image produced by a run. Values are aligned with the declared
@@ -134,6 +139,17 @@ interface MapApi {
       palette?: "ndvi" | "gray"; // default "gray"
       min?: number; // default: palette-dependent (ndvi −1..1, gray from data)
       max?: number;
+      opacity?: number; // 0..1, default 1
+    },
+  ): Promise<string>;
+  /** Draws COG bytes on the GPU (deck.gl): e.g. `ctx.raster.writeCOG(...)` or a
+   *  file from `ctx.plugin.run(...).files`. The file is placed by its own
+   *  georeferencing; it must be a real COG (tiled, with GeoTIFF tags). */
+  addLayer(
+    name: string,
+    cog: ArrayBuffer,
+    opts?: {
+      bbox?: BBox; // provenance only; does not place the layer
       opacity?: number; // 0..1, default 1
     },
   ): Promise<string>;

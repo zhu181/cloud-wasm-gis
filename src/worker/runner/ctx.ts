@@ -3,13 +3,13 @@
 // the completion surface the editor shows and the implementation surface the
 // worker enforces checked against one declaration file.
 
-import type { Ctx, MapApi, PluginApi } from "../../editor/ctx.d.ts";
+import type { Ctx, MapApi, MapImage, PluginApi } from "../../editor/ctx.d.ts";
 import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
 import { createRunApi } from "./kernel.ts";
 import { createLogApi } from "./log.ts";
 import { createPluginApi } from "./plugin-api.ts";
-import { pngLayerPayload } from "./map.ts";
+import { cogLayerPayload, pngLayerPayload } from "./map.ts";
 import { createRasterApi } from "./raster.ts";
 import { createStacApi } from "./stac.ts";
 
@@ -56,31 +56,64 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
   const signal = abort.signal;
   const log = createLogApi({ runId: hooks.runId, post: hooks.post });
   const map: MapApi = {
-    async addLayer(name, image, opts) {
+    async addLayer(
+      name: string,
+      image: MapImage | ArrayBuffer,
+      opts?: {
+        bbox?: BBox;
+        palette?: "ndvi" | "gray";
+        min?: number;
+        max?: number;
+        opacity?: number;
+      },
+    ) {
       checkCancel();
+      const request = (payload: ReturnType<typeof pngLayerPayload>, bbox: BBox) => {
+        const layerRequestId = crypto.randomUUID();
+        const ack = new Promise<string>((resolve) =>
+          hooks.registerLayerAck(layerRequestId, resolve),
+        );
+        hooks.post({
+          type: "layer",
+          runId: hooks.runId,
+          layerRequestId,
+          payload,
+          item: localLayerItem(name, bbox),
+          name,
+        });
+        return ack;
+      };
+
+      if (image instanceof ArrayBuffer) {
+        // COG bytes: deck.gl draws them on the GPU from the file's own
+        // georeferencing (worker-protocol §2). `opts.bbox` only lands in the
+        // provenance item; nothing downstream places the layer by it.
+        const layerId = await request(cogLayerPayload(image), opts?.bbox ?? [0, 0, 0, 0]);
+        checkCancel();
+        log.info(`layer "${name}" added as ${layerId}`, { layerId });
+        return layerId;
+      }
+
+      if (opts?.bbox === undefined) {
+        throw new CtxError(`layer "${name}" needs a bbox: the PNG path places pixels by bbox`, {
+          code: "INVALID_INPUT",
+          hint: "pass { bbox: window.bbox } — only COG bytes carry their own georeferencing",
+        });
+      }
+      const bbox = opts.bbox;
       if (image.width * image.height !== image.values.length) {
         throw new CtxError(
           `image ${image.width}x${image.height} needs ${image.width * image.height} values, got ${image.values.length}`,
           { code: "INVALID_INPUT", hint: "pass window.values together with window.width/height" },
         );
       }
-      const payload = pngLayerPayload(image.values, image.width, image.height, opts.bbox, {
+      const payload = pngLayerPayload(image.values, image.width, image.height, bbox, {
         palette: opts.palette ?? "gray",
         ...(opts.min !== undefined ? { min: opts.min } : {}),
         ...(opts.max !== undefined ? { max: opts.max } : {}),
         ...(opts.opacity !== undefined ? { opacity: opts.opacity } : {}),
       });
-      const layerRequestId = crypto.randomUUID();
-      const ack = new Promise<string>((resolve) => hooks.registerLayerAck(layerRequestId, resolve));
-      hooks.post({
-        type: "layer",
-        runId: hooks.runId,
-        layerRequestId,
-        payload,
-        item: localLayerItem(name, opts.bbox),
-        name,
-      });
-      const layerId = await ack;
+      const layerId = await request(payload, bbox);
       checkCancel();
       log.info(`layer "${name}" added as ${layerId}`, { layerId });
       return layerId;

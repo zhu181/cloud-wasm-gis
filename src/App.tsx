@@ -93,8 +93,24 @@ export default function App() {
         // Nothing to show: the console line for the plugin arrives in `result`.
         break;
       case "layer": {
+        if (msg.payload.kind === "cog") {
+          const id = crypto.randomUUID();
+          const layer: MapLayer = {
+            kind: "cog",
+            requestId: msg.layerRequestId,
+            id,
+            name: msg.name,
+            provenance: layerProvenance(msg.item),
+            bytes: msg.payload.bytes,
+            opacity: 1,
+            runId: msg.runId,
+          };
+          setLayers((prev) => [...prev, layer]);
+          workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
+          break;
+        }
         if (msg.payload.kind !== "png") {
-          // COG/geojson payloads arrive with the M2 layer styles slice.
+          // GeoJSON payloads arrive with the vector-layer slice.
           workerRef.current?.layerAdded(
             msg.runId,
             msg.layerRequestId,
@@ -105,6 +121,7 @@ export default function App() {
         const id = crypto.randomUUID();
         const url = URL.createObjectURL(new Blob([msg.payload.png], { type: "image/png" }));
         const layer: MapLayer = {
+          kind: "png",
           requestId: msg.layerRequestId,
           id,
           name: msg.name,

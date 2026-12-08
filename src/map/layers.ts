@@ -7,19 +7,33 @@ import type { BBox } from "../worker/protocol.ts";
 
 export type LayerProvenance = "stac" | "local" | "plugin" | "openeo";
 
-export interface MapLayer {
+interface MapLayerBase {
   /** Worker-side layer request id — the `layerAdded` ack key. */
   requestId: string;
   /** Main-thread layer id (what the worker's addLayer resolves with). */
   id: string;
   name: string;
   provenance: LayerProvenance;
-  /** png layers: object URL + where the pixels go. */
-  url: string;
-  bbox: BBox;
   opacity: number;
   runId: string;
 }
+
+/** A worker-rendered PNG, placed by its bbox (MapLibre image source). */
+export interface PngLayer extends MapLayerBase {
+  kind: "png";
+  url: string;
+  bbox: BBox;
+}
+
+/** A COG the script produced or read, drawn by deck.gl on the GPU. It carries
+ *  its own georeferencing, so there is no bbox: the layer reprojects from the
+ *  file (that is why COG bytes go straight to `COGLayer`, worker-protocol §2). */
+export interface CogLayer extends MapLayerBase {
+  kind: "cog";
+  bytes: ArrayBuffer;
+}
+
+export type MapLayer = PngLayer | CogLayer;
 
 export function layerProvenance(item: { properties: { processed_by?: unknown } }): LayerProvenance {
   const value = item.properties.processed_by;
