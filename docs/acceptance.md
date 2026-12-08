@@ -1,7 +1,8 @@
 # Acceptance: how the prototype is measured
 
-Status: **spec** (resolves #13). Single source for acceptance — the design doc's
-appendix checklist points here. Constrained by ADR-0008 (`vp` only), ADR-0009
+Status: **spec, measured where it can be** (resolves #13). Single source for acceptance — the
+design doc's appendix checklist points here. §1's automated gates are green in CI and logged in
+§5; the manual gates (§2, §4) are listed there as *unproven* until a human runs them. Constrained by ADR-0008 (`vp` only), ADR-0009
 (Pages, no COOP/COEP), ADR-0010 (pasted device-flow token), ADR-0011 (optional
 thin backend), and the pinned contracts in `docs/ctx-api.md` and
 `docs/worker-protocol.md`. Decisions quoted from closed issues #8, #10 and #11
@@ -43,6 +44,11 @@ The specs live in `tests/`, run by the existing `vp`-managed Playwright setup
   geolibre fallback, a tiled non-COG still takes the COG reader, a WGS84 bbox
   windows it, and an image over the memory budget is refused. Fixtures are built
   in-repo (`tests/helpers/plain-geotiff.ts`), so this needs no token or credits.
+- `tests/raster-asset-url.test.ts` (M3, thin backend) — which URL each asset read
+  takes: CDSE's presigned hosts go through `/api/fetch` when a backend is
+  configured, CORS-open hosts (the openEO API included) stay direct, and with
+  no backend nothing is rewritten. `tests/raster-plain-geotiff.test.ts` covers
+  the striped decode behind it.
 - `tests/login.spec.ts` (M3 slice 1) — an expired pasted token is refused from
   its `exp` claim before any request, a live one is accepted with zero
   outbound fetches, and neither lands in `localStorage`/`sessionStorage`.
@@ -211,5 +217,28 @@ table. Automated gates point at the workflow run.
 | date | gate | machine | result | evidence |
 |---|---|---|---|---|
 | 2026-12-07 | byte→layer spike (#10) | desktop, corporate network | SCL 144.9 KiB renders at correct bounds; cost table recorded | `spike/byte-to-layer/evidence/`, `research/cog-bytes-to-layer.md` |
+| 2026-12-08 | **M1** star chain, automated (§1) | GitHub Actions `ubuntu-latest`, Playwright against `vp preview` of the built artifact | `bbox → Sentinel-2 → COG → NDVI → layer present` green in 3.7 s wall clock | run 48045045981 (`star-chain.spec.ts:56`); re-run on every push since |
+| 2026-12-08 | M1 run→layer duration, CI datapoint | same runner (TFF-dominated egress, **not** the §2 reference machine) | `[star-chain] run → layer visible: 839 ms` | run 48080354316, "Smoke test the built site" step |
+| 2026-12-08 | **M2** kernel tools, automated (§1) | same | boots in a worker, lists the allowlist, one guest tool answers on stdout — 3.2 s / 3.7 s | run 48050654021 (`kernel.spec.ts:37`, `:62`) |
+| 2026-12-08 | M2 plugin, automated (§1) | same | a dropped `.wasm` runs; its trap comes back as `code: -1` with no run error — 1.6 s | run 48052991417 (`plugin.spec.ts:20`) |
+| 2026-12-08 | M2 COG bytes → GPU, automated (§1) | same | `ctx.raster.load` on a live SCL asset → deck.gl layer row `data-kind="cog"` — 3.5 s | run 48064021835 (`cog-layer.spec.ts:20`); **one flake in eight runs** (first attempt timed out at 4 min, retry passed in 3.5 s) — run 48080354316 |
+| 2026-12-08 | **M3** login guard, automated (§1) | same | expired token refused from `exp` with zero requests, live token accepted, nothing in storage — 1.4 s | run 48069067127 (`login.spec.ts:14`) |
+| 2026-12-08 | M3 striped-GTiff read, automated | Node (Vitest), now gated in CI | striped fixture decodes via the geolibre fallback, tiled still takes the COG reader, bbox window correct, over-budget image refused | `tests/raster-plain-geotiff.test.ts`; 113 unit tests, `npm test` added to `pages.yml` this round |
+| 2026-12-08 | M3 byte proxy, local | dev machine, `vp dev` | `/api/health` → `{"version":1}`; `/config.json` → 404 without the pointer and the pointer verbatim with it; `/api/fetch` relays CDSE's own 400 verbatim (real DNS + TLS, no credits); expose-headers present | §4 item 6, run by hand this round |
+| 2026-12-08 | M3 backend bundling, automated | GitHub Actions | Worker bundles at 7.09 KiB / 2.33 KiB gz; deploy + health steps skip cleanly without credentials | run 48080354238 (`backend`) |
 
-*(M1/M2/M3 rows are appended as each gate is measured.)*
+### Still unproven — the honest list
+
+1. **§2, the 2 s budget on the reference machine.** Unmeasured. The 839 ms above is a CI runner
+   against `vp preview`, and §2 explicitly refuses CI as the gate. One manual star-chain run on the
+   reference machine closes it (`tests/star-chain.spec.ts` prints the number; §2 says how).
+2. **§4 items 1–4 — the whole openEO chain with a real token.** Blocked on a human with a CDSE
+   account: device grant in a terminal, paste, submit, monitor, then read the result. Everything
+   either side of the login is covered (striped decode, login guard, result-byte chain), but a job
+   that actually ran on CDSE has never been observed from this page.
+3. **§4 item 4's "backend configured but broken"** — the two-way rule is unit-tested
+   (`tests/backend-config.test.ts`) but never seen in a browser, because no backend is deployed.
+4. **§3 item 4(c), "not a wasm module at all"** — the rejection path has no test. 4(a) trap and the
+   budget path are covered (`tests/plugin.test.ts`, `tests/client.test.ts`).
+5. **The deployed backend** — `backend.yml` has never run with credentials; the `403`/`206` relay
+   has only been seen against a local middleware.

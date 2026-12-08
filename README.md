@@ -5,21 +5,47 @@ WebAssembly, and renders the result on the GPU — no backend, no API key. Plann
 [`docs/design/frontend-gis-prototype.md`](docs/design/frontend-gis-prototype.md); decisions live in
 [`docs/adr/`](docs/adr/); the prototype's contract is [`docs/ctx-api.md`](docs/ctx-api.md).
 
-Current state: **M1 shipped, M2 in progress.** Draw a box → Sentinel-2 scenes → COG windows →
-NDVI layer in the browser, plus two local wasm surfaces under the script's `ctx`:
+Current state: **M1, M2 and M3 shipped** — the three milestone chains run in the page. What is
+still open is proof, not code: the two manual gates in
+[`docs/acceptance.md`](docs/acceptance.md) §3/§4 that need a human with a CDSE token, and the
+optional backend, which is deployable but not deployed.
 
-- `ctx.run` — the five curated geolibre-wasm tools (`listTools`, `tool`, `rasterCalculator`), loaded
-  lazily so the first page view pays nothing.
-- `ctx.plugin` — drop your own wasm32-wasip1 module with "Add .wasm" and run it against `/work`;
-  a hung plugin is killed by replacing the worker (30 s budget).
+## What works, and how to try it
+
+**M1 — the star chain (no account, no key).** Draw a box on the map, pick a Sentinel-2 scene from
+the STAC results, press Run. The sample script searches Earth Search, reads a 512 px window of the
+red and nir COG bands with HTTP range requests, computes NDVI in the worker and paints the result
+as a PNG layer. `tests/star-chain.spec.ts` is the same chain under Playwright; it prints the
+run→layer duration on every run (budget: 2 s, §2 of the acceptance doc).
+
+**M2 — two local wasm surfaces.** `ctx.run` exposes the five curated geolibre-wasm tools
+(`listTools`, `tool`, `rasterCalculator`), loaded lazily so the first page view pays nothing.
+`ctx.plugin` runs a wasm32-wasip1 module you drop in with "Add .wasm", mounting `/work`, returning
+exit code, stdout and output files as assets on a `processed_by: "plugin"` STAC Item; a plugin that
+never returns is killed by replacing the worker (30 s budget) while layers already acked stay on
+the map. COG bytes — from `ctx.raster.load(...).data` or a plugin output file — go straight to
+deck.gl's `COGLayer`, which tiles them from the file's own georeferencing.
+
+**M3 — openEO on CDSE.** There is no browser-only OAuth on CDSE (ADR-0010), so the page logs in by
+pasting a token obtained from a terminal device-code grant
+([`docs/openeo-device-login.md`](docs/openeo-device-login.md)). `ctx.openeo` then lists collections
+and runs a batch job: `submit`, then `status`/`logs`/`result`/`cancel` on the handle. Result rasters
+come back as a STAC Item whose asset is a *striped* GTiff — `ctx.raster.load` fetches it whole and
+`ctx.raster.window(bytes, …)` decodes it (the COG reader refuses untiled files, so the geolibre
+reader takes over) — or, when a backend is configured, `ctx.raster.window(item, …)` reads it by
+range through the proxy below.
+
+**Optional thin backend.** `server/backend.ts` is a Workers-shaped handler with an authorless byte
+proxy (`/api/fetch`, for CDSE assets whose CORS headers block range reads) and a stateless
+device-flow broker (`/api/device/*`, removes the terminal step). It is never required: without it
+the page degrades to the paste box and the whole-file read path, and the smoke test asserts exactly
+that. Locally: drop an untracked `public/config.json` with
+`{"backendUrl": "http://localhost:5173"}` and run `vp dev`. To host: `npm run backend:dry-run`
+bundles it, `.github/workflows/backend.yml` deploys it once the Cloudflare secrets exist
+([`docs/thin-backend.md`](docs/thin-backend.md) §5).
 
 Layers come in two shapes: an image becomes a PNG painted as a MapLibre image source, and COG bytes
-(`ctx.raster.load(...).data` or a plugin output file) go straight to deck.gl's `COGLayer`, which
-tiles them from the file's own georeferencing — deck.gl is loaded lazily, on the first COG layer.
-
-M3 is in progress: `ctx.openeo` connects with a pasted token (ADR-0010), lists
-collections, and runs an openEO batch job on CDSE — `submit`, then `status`/`logs`/`result`/`cancel` on the
-handle. Result rasters are not fetched yet.
+go to a deck.gl `COGLayer`.
 
 ## Commands
 
@@ -33,7 +59,7 @@ vp build              # typecheck + production build into dist/
 vp check              # format + lint + types — the single gate
 vp check --fix        # same, writing fixes
 vp test               # Vitest (unit: worker runner, protocol, client)
-npm run test:e2e      # Playwright (smoke, star chain, kernel, plugin; starts vp dev itself)
+npm run test:e2e      # Playwright (smoke, star chain, kernel, plugin, COG layer, login)
 ```
 
 The site is served from `https://zhu181.github.io/cloud-wasm-gis/`, so `base` is
@@ -42,5 +68,7 @@ hand-wrapped and oxfmt would reflow tables.
 
 ## Deploy
 
-`.github/workflows/pages.yml` runs `vp check` → `vp build` → Playwright against `vp preview`, then
-deploys `dist/` to GitHub Pages on every push to `main`.
+`.github/workflows/pages.yml` runs `vp check` → `vp test` → `vp build` → Playwright against
+`vp preview`, then deploys `dist/` to GitHub Pages on every push to `main`. The optional backend has
+its own workflow: it always bundles the Worker, and deploys only when the Cloudflare credentials
+exist.

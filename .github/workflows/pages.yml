@@ -26,6 +26,9 @@ jobs:
       - run: npm ci
       # Format + lint + types. `vp check` is the single gate (ADR-0008).
       - run: npm run check
+      # The unit suite (worker runner, protocol, plugin host, raster, proxy) has
+      # to gate a deploy too — before this step it only ran on developers' machines.
+      - run: npm test
       - run: npm run build
       - name: Install the browser Playwright drives
         run: ./node_modules/.bin/vp exec playwright install --with-deps chromium
