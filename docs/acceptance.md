@@ -1,0 +1,172 @@
+# Acceptance: how the prototype is measured
+
+Status: **spec** (resolves #13). Single source for acceptance — the design doc's
+appendix checklist points here. Constrained by ADR-0008 (`vp` only), ADR-0009
+(Pages, no COOP/COEP), ADR-0010 (pasted device-flow token), ADR-0011 (optional
+thin backend), and the pinned contracts in `docs/ctx-api.md` and
+`docs/worker-protocol.md`. Decisions quoted from closed issues #8, #10 and #11
+where they bind.
+
+Three instruments, one per question the prototype must answer:
+
+1. **Playwright smoke** (automated) — the star chain works, on the real network.
+2. **The 2-second budget** (manual, reference machine) — small data is fast.
+3. **Manual checklists** — the plugin (M2) and openEO (M3) chains.
+
+## 1. Automated: the Playwright smoke specs
+
+Two specs live in `tests/`, run by the existing `vp`-managed Playwright setup
+(`npm run test:e2e`; config in `playwright.config.ts`, dev server locally,
+`vp preview` of the built artifact in CI):
+
+- `tests/smoke.spec.ts` (exists) — shell renders quietly; with no backend
+  configured only the paste box is offered (ADR-0011's backend-absent path).
+- `tests/star-chain.spec.ts` (this issue) — bbox → Sentinel-2 → COG → NDVI →
+  layer present. It is skipped (`test.describe.skip`) until the M1 UI ships and
+  activates with a one-word edit; its header comment IS the data-testid
+  contract M1 must implement (`map`, `draw-bbox`, `stac-results`,
+  `stac-result[data-item-id]`, `script-editor`, `run-button`, `run-error`,
+  `layer-panel`, `layer-item[data-name][data-provenance]`).
+
+**No-flake waiting on real network fetches** (full rationale in the spec
+header): every stage awaits an explicit observable — result rows, the layer
+registry panel — with generous per-stage timeouts (search 60 s, run 240 s,
+layer 30 s), never a fixed sleep. This is the pattern proven by
+`spike/byte-to-layer/screenshot.mjs` (`domcontentloaded` + `waitForFunction`
+on a readiness flag, console/pageerror capture, 120 s budget). Layer presence
+is asserted on the main-thread layer registry (worker-protocol §3), never by
+sampling map pixels. CI keeps `retries: 1` + `trace: on-first-retry`.
+
+The star-chain spec is functional, not a stopwatch: it prints the measured
+run→layer duration so a manual invocation yields budget evidence (§2) for free.
+
+## 2. The 2-second budget
+
+> Success criterion (design doc §3): "small data produces a result within 2
+> seconds of pressing run".
+
+**Measured window: from the click on Run (the main thread sends the `run`
+message to the worker) to the moment the NDVI layer's first frame is visible —
+operationally: the `layerAdded` ack has landed and the layer row has appeared
+in the layer registry.** Everything inside one script run is included: signed
+asset URL, COG window fetches (red + nir), band decode, NDVI computation,
+result encode, worker→main transfer, layer registration, first paint.
+
+**Excluded** (all one-time or human-paced, so they cannot be inside a
+per-press budget):
+
+- Page load and bundle download (spike: 0.72 MB gz) — once per session.
+- Worker start and the ~6.5 MB wasm-bindgen kernel load — the budget only
+  starts when the worker has reported `ready` (worker-protocol §2), which the
+  page reaches before the first run. A cold first-run-after-load is measured
+  and recorded as evidence but is not the gated number.
+- Drawing the bbox and picking the scene: human time on already-cached state.
+  The budgeted chain assumes the STAC item is already selected when Run is
+  pressed; the script then does the whole fetch→NDVI→layer leg.
+- Basemap tile fetches.
+
+**Reference machine** (the machine the 2 s gate is measured on): a current
+developer desktop/laptop — 4+ cores, ≥ 16 GB RAM — running current stable
+Chromium, on broadband of **≥ 50 Mbps down with RTT ≤ 50 ms** to
+`e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com`.
+
+**It is not measured in CI.** The spike proved why: S3 COG fetches are
+TTFB-dominated and vary from 5 s to 98 s depending on egress
+(`research/cog-bytes-to-layer.md` cost table); a GitHub `ubuntu-latest`
+runner's egress is uncontrolled, so any CI assertion on wall-clock network
+time would flake by construction. The budget is a manual gate: measured on the
+reference machine (or any machine, with its numbers recorded), appended to the
+evidence log (§4). CI asserts the chain *works*; the reference machine asserts
+it is *fast*.
+
+**"Small data", numerically.** The spike pinned the size-independent fixed
+costs: worker→main transfer ≈ 0.14 s, `COGSource.open` header decode ≈ 0.55 s
+(`evidence/timings.json`: B01 2.15 MiB — `transferMs` 138.3, `openMs` 550),
+and the all-JS bundle at 0.72 MB gz. That leaves ≈ 1.3 s of the 2 s budget for
+the two band fetches plus compute. "Small data" is therefore defined as:
+
+| cap | value | rationale |
+|---|---|---|
+| Asset bytes per band (post-`ctx.raster.window` range read) | **≤ 2 MiB** | ≈ 1.0 s per band pair at ≥ 50 Mbps with ≈ 0.3 s TTFB each; matches the spike's B01 (2.15 MiB) scale |
+| Bands in flight | **2** (red + nir) | the star chain's NDVI needs exactly two |
+| Window pixels per band | **longest edge ≤ 512 px** (≤ 0.26 Mpx) | `ctx.raster.window` picks the overview (`size: 512`); NDVI over a 512×512 grid is < 50 ms of JS |
+| Result layer | single-band NDVI, ≤ 512 px longest edge | PNG → image source or COGLayer, per the #10 verdict |
+| AOI bbox | ≈ ≤ 5 km edge at 10 m GSD | what yields a 512 px window from the 10 m overview |
+
+With those caps the budget arithmetic on the reference machine is: two
+fetches ≈ 1.0 s + decode/open ≈ 0.7 s + compute/encode < 0.1 s + transfer
+0.14 s + first paint ≈ 0.2 s ≈ **2.0 s**. Any ingredient growing past its cap
+(a bigger window, a third band, a multi-hundred-MB whole-file `load()`) takes
+the chain out of the budget's scope — that is what openEO (M3) is for.
+
+## 3. Manual checklist — plugin chain (M2)
+
+Run on the reference machine, same S2 scene as the star chain. Record evidence
+per §4. Grounded in the pinned plugin contract (`docs/ctx-api.md` §5; #5).
+
+1. **Run.** Upload a custom `.wasm` (the WASI module built for the #5 spike)
+   through the plugin UI, then invoke it from a script with
+   `ctx.plugin(bytes, { tool, args, input })`, mounting a band file as input.
+   *Expect:* it executes; produced files land in `result.files` and every file
+   is exposed as assets on the returned ADR-0005 STAC Item.
+2. **Render.** `ctx.map.addLayer` the plugin's output on the same scene.
+   *Expect:* layer appears in the registry with provenance `plugin`, drawn at
+   correct georeferenced bounds (compare against the star chain's NDVI layer).
+3. **/work contract.** Script reads `stdout`, confirms inputs were mounted by
+   filename and outputs harvested from `/work` (nested paths survive).
+   *Expect:* matches the pinned contract: `fds[3]` = `/work`,
+   `argv = ["plugin", tool, …]`, `{ debug: false }`.
+4. **Failure paths.** Run (a) a module that traps (`unreachable`), (b) one
+   that exits non-zero. *Expect:* (a) surfaces `PLUGIN_TRAP` with `trap`
+   populated and the worker replaced (kernel reloads; app stays alive);
+   (b) surfaces the exit code with `stdout` attached — never a silent
+   success.
+5. **Wall-clock cancel.** Start a runaway plugin, hit Cancel. *Expect:*
+   `code: -1`, `trap: "terminated"`; the worker is terminated and re-inits
+   (~24 MB tools wasm reload); layers already acked stay on the map
+   (worker-protocol §3); the next run works.
+
+## 4. Manual checklist — openEO chain (M3)
+
+Run on the reference machine. The login is the documented runbook
+(`docs/openeo-device-login.md`) — the user does the terminal device grant and
+pastes the token; **the `Authorization: oidc/…` wrapping (runbook §3b) is
+backend behaviour owned by the worker's openEO client and is deliberately not
+a user step**. ADR-0011's backend-absent path is an explicit item below.
+
+1. **Token in.** Follow `docs/openeo-device-login.md` §1–3 in a terminal
+   (device grant against the default public client), approve in the browser
+   within the 10-minute window, paste the access token into the login panel.
+   *Expect:* `ctx.openeo.connect` succeeds and shows user + backend.
+2. **Expired-token guard.** Paste an already-expired token. *Expect:* refused
+   up front from the JWT `exp` — no request is made.
+3. **Batch job.** Run an openEO NDVI script over the same scene
+   (`load_collection` → ndvi → `save_result("GTiff")`), monitor via
+   `JobHandle.status()`/`logs()`, then load the result via `getResultsAsStac()`.
+   *Expect:* the result arrives as a STAC Item (provenance `openeo`) and is
+   rendered next to the local star-chain result, side by side.
+4. **Token lifecycle.** Inspect DevTools (Application → Storage, and the URL).
+   *Expect:* the token is nowhere in `localStorage`/`sessionStorage`/
+   `IndexedDB`/the URL; reloading the page logs out. A token expiring mid-job
+   surfaces as `OPONEO_AUTH`; the UI prompts for a fresh paste and never
+   retries silently (that would spend the user's credits).
+5. **Backend-absent path (ADR-0011, explicit).** With the default `dist/` (no
+   `config.json` committed): the page offers only the paste box, `tests/
+   smoke.spec.ts`'s "only the paste box is offered" test passes, discovery
+   degrades with at most a console **warn** (an error fails the smoke test),
+   and the full openEO chain above still completes via pasted token only.
+   Then, with a backend configured: the "Log in with Copernicus" button
+   appears **and the paste box is never hidden** — a broken backend must not
+   remove the fallback.
+
+## 5. Evidence log
+
+Each manual gate records: date, machine (CPU/RAM/network), browser version,
+durations, and pointers to committed screenshots/console captures, in this
+table. Automated gates point at the workflow run.
+
+| date | gate | machine | result | evidence |
+|---|---|---|---|---|
+| 2026-12-07 | byte→layer spike (#10) | desktop, corporate network | SCL 144.9 KiB renders at correct bounds; cost table recorded | `spike/byte-to-layer/evidence/`, `research/cog-bytes-to-layer.md` |
+
+*(M1/M2/M3 rows are appended as each gate is measured.)*

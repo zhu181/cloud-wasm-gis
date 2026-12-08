@@ -273,10 +273,8 @@ click "connect openEO" -> OIDC+PKCE login -> con.buildProcess()
 
 ## Appendix · Acceptance checklist
 
-- [ ] A drawn bbox retrieves Sentinel-2 from Element84 and shows footprints
-- [ ] The script editor autocompletes `ctx.*`
-- [ ] The NDVI main chain produces a layer within 2 seconds of pressing run (small data)
-- [ ] Upload a custom `.wasm` plugin; `ctx.plugin` runs it and renders the result
-- [ ] `curl` against the default CDSE client prints a `verification_uri` + `user_code`, approving it yields an access token, and pasting that token into the page connects the openEO backend
-- [ ] After an openEO batch job finishes, the result loads as a STAC Item next to the local result — *if* the `items11/{user_base64}/{secure_key}` raster-bytes route is proven (#14)
-- [ ] No self-hosted backend, no API key, single page, no reload, end to end
+Superseded by `docs/acceptance.md` (#13), the single source for acceptance:
+it defines the Playwright smoke specs (incl. the star-chain spec and its
+data-testid contract), the 2-second budget's measured window, reference
+machine and numeric "small data" caps, and the manual checklists for the
+plugin (M2) and openEO (M3) chains, plus the evidence log.
