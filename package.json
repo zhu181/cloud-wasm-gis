@@ -18,6 +18,7 @@
     "precheck": "node scripts/vendor-wasm.mjs"
   },
   "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2",
     "@cogeotiff/core": "9.5.0",
     "@deck.gl/mapbox": "9.4.2",
     "@developmentseed/deck.gl-geotiff": "0.10.0",

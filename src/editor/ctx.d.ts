@@ -177,6 +177,31 @@ interface RunApi {
   }): Promise<CogBytes>;
 }
 
+interface PluginResult {
+  code: number; // return of wasi.start(); -1 when it trapped
+  stdout: string[]; // the plugin's stdout lines, in order
+  stderr: string[];
+  files: Record<string, ArrayBuffer>; // harvested from /work, nested paths survive
+  trap: string | null; // "unreachable", "called unreachable", ...; null on a clean _start
+  item: StacItem; // provenance: processed_by "plugin", assets `local://<runId>/<path>`
+}
+
+interface PluginApi {
+  /** Names added with the page's "Add .wasm" button in this session. */
+  list(): string[];
+  /** Run a user-dropped .wasm. Inputs land in /work; outputs are harvested
+   *  recursively. A non-zero exit is a result, not a throw: read `code`. */
+  run(
+    wasm: ArrayBuffer | string, // bytes, or the name the plugin was added under
+    opts: {
+      tool: string; // argv[1]
+      args?: string[]; // appended after the tool id
+      params?: unknown; // written to /work/params.json
+      input?: Record<string, ArrayBuffer>; // mounted readonly at /work/<name>
+    },
+  ): Promise<PluginResult>;
+}
+
 interface Ctx {
   readonly v: 1;
   readonly capabilities: { memoryBudget: number; stac: string; raster: string[] };
@@ -189,6 +214,7 @@ interface Ctx {
   readonly raster: RasterApi;
   readonly map: MapApi;
   readonly run: RunApi;
+  readonly plugin: PluginApi;
 }
 
 declare global {
@@ -207,6 +233,8 @@ export type {
   LogApi,
   MapApi,
   MapImage,
+  PluginApi,
+  PluginResult,
   RasterApi,
   RasterWindow,
   RunApi,

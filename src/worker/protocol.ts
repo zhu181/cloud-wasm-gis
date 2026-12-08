@@ -95,6 +95,7 @@ export type ToWorker =
   | { type: "init"; accessToken: string | null } // pasted openEO token, memory-only
   | { type: "openEOConnect"; runId: RunId; token: string } // re-connect with a fresh token
   | { type: "run"; runId: RunId; code: string }
+  | { type: "plugin"; name: string; wasm: ArrayBuffer } // upload; transferred, kept for the worker's lifetime
   | { type: "cancel"; runId: RunId }
   | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string };
 
@@ -102,6 +103,9 @@ export type ToWorker =
 export type FromWorker =
   | { type: "ready"; protocol: 1 }
   | { type: "progress"; runId: RunId; fraction: number; label?: string }
+  // _start is one synchronous call, so this is the main thread's only chance
+  // to arm a wall-clock watchdog (worker-protocol §2 "Worker death").
+  | { type: "pluginStarted"; runId: RunId; tool: string }
   | {
       type: "log";
       runId: RunId;

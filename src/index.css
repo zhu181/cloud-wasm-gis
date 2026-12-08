@@ -190,8 +190,39 @@ header {
   background: #16243a;
 }
 
-.row.layer {
+.row.layer,
+.row.plugin {
   cursor: default;
+}
+
+.row.plugin .row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.plugin-add {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.7rem;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.plugin-add:hover,
+.plugin-add:focus-within {
+  border-color: var(--accent);
+  color: inherit;
+}
+
+/* Keyboard-reachable: the input keeps focus, only its chrome is gone. */
+.plugin-add input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
 }
 
 .row-title {

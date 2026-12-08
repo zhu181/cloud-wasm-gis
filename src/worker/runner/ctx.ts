@@ -3,11 +3,12 @@
 // the completion surface the editor shows and the implementation surface the
 // worker enforces checked against one declaration file.
 
-import type { Ctx, MapApi } from "../../editor/ctx.d.ts";
+import type { Ctx, MapApi, PluginApi } from "../../editor/ctx.d.ts";
 import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
 import { createRunApi } from "./kernel.ts";
 import { createLogApi } from "./log.ts";
+import { createPluginApi } from "./plugin-api.ts";
 import { pngLayerPayload } from "./map.ts";
 import { createRasterApi } from "./raster.ts";
 import { createStacApi } from "./stac.ts";
@@ -19,11 +20,13 @@ export interface CtxRunHooks {
   runId: RunId;
   post: (msg: FromWorker) => void;
   isCancelled: () => boolean;
-  /** Merged tool/stdout lines for the console pane (slice 1: empty). */
+  /** Merged tool/stdout lines for the console pane. */
   stdout: string[];
   /** Registers the resolver the bus calls when the main thread acks a layer
    *  (`layerAdded`, worker-protocol §2). */
   registerLayerAck: (layerRequestId: string, resolve: (layerId: string) => void) => void;
+  /** Plugins uploaded this session, by name (worker-protocol §2 `plugin`). */
+  plugins?: ReadonlyMap<string, ArrayBuffer>;
 }
 
 /** Provenance item for a locally rendered layer (ADR-0005: every layer carries
@@ -83,8 +86,17 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
       return layerId;
     },
   };
+  const plugin: PluginApi = createPluginApi({
+    checkCancel,
+    log,
+    runId: hooks.runId,
+    post: hooks.post,
+    stdout: hooks.stdout,
+    plugins: hooks.plugins ?? new Map(),
+  });
   const ctx: Ctx = {
     run: createRunApi({ checkCancel, log, runId: hooks.runId }),
+    plugin,
     v: 1,
     capabilities: { memoryBudget: DEFAULT_MEMORY_BUDGET, stac: "earth-search-v1", raster: ["cog"] },
     signal,

@@ -111,10 +111,12 @@ Run on the reference machine, same S2 scene as the star chain. Record evidence
 per §4. Grounded in the pinned plugin contract (`docs/ctx-api.md` §5; #5).
 
 1. **Run.** Upload a custom `.wasm` (the WASI module built for the #5 spike)
-   through the plugin UI, then invoke it from a script with
-   `ctx.plugin(bytes, { tool, args, input })`, mounting a band file as input.
+   with the page's "Add .wasm" button, then invoke it from a script with
+   `ctx.plugin.run("<file name>", { tool, args, input })`, mounting a band
+   file as input (`ctx.plugin.list()` names what is loaded).
    *Expect:* it executes; produced files land in `result.files` and every file
-   is exposed as assets on the returned ADR-0005 STAC Item.
+   is exposed as assets on the returned ADR-0005 STAC Item
+   (`processed_by: "plugin"`).
 2. **Render.** `ctx.map.addLayer` the plugin's output on the same scene.
    *Expect:* layer appears in the registry with provenance `plugin`, drawn at
    correct georeferenced bounds (compare against the star chain's NDVI layer).
@@ -123,14 +125,17 @@ per §4. Grounded in the pinned plugin contract (`docs/ctx-api.md` §5; #5).
    *Expect:* matches the pinned contract: `fds[3]` = `/work`,
    `argv = ["plugin", tool, …]`, `{ debug: false }`.
 4. **Failure paths.** Run (a) a module that traps (`unreachable`), (b) one
-   that exits non-zero. *Expect:* (a) surfaces `PLUGIN_TRAP` with `trap`
-   populated and the worker replaced (kernel reloads; app stays alive);
-   (b) surfaces the exit code with `stdout` attached — never a silent
-   success.
-5. **Wall-clock cancel.** Start a runaway plugin, hit Cancel. *Expect:*
-   `code: -1`, `trap: "terminated"`; the worker is terminated and re-inits
-   (~24 MB tools wasm reload); layers already acked stay on the map
-   (worker-protocol §3); the next run works.
+   that exits non-zero, (c) one that is not a wasm module at all.
+   *Expect:* (a) resolves with `code: -1` and `trap` populated — a result, not
+   a thrown error, and the worker is **not** replaced; (b) resolves with the
+   exit code and `stdout` attached — never a silent success; (c) rejects with
+   `PLUGIN_TRAP` ("could not be instantiated"), and the next run still works.
+5. **Wall-clock budget.** Start a runaway plugin and wait past the 30 s
+   budget (`PLUGIN_BUDGET_MS` in `src/worker/client.ts`). *Expect:* the run
+   fails with `PLUGIN_TRAP` and the "worker was replaced" hint; the worker
+   re-inits (~24 MB tools wasm reload); layers already acked stay on the map
+   (worker-protocol §3); the next run works. Hitting Cancel inside a running
+   `_start` takes the same path with `code: "CANCELED"`.
 
 ## 4. Manual checklist — openEO chain (M3)
 

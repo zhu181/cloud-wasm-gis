@@ -234,13 +234,16 @@ interface PluginResult {
   code: number;                              // return of wasi.start(); -1 when it trapped
   stdout: string[]; stderr: string[];
   files: Record<string, ArrayBuffer>;
-  trap: string | null;                        // "unreachable", "raised signal 5", ...
+  trap: string | null;                        // "unreachable", "called unreachable", ...
   item: StacItem;
 }
 
 interface PluginApi {
-  /** Run a user-dropped .wasm. Inputs land in /work; outputs are harvested recursively. */
-  run(wasm: ArrayBuffer, opts: {
+  /** Names added with the page's "Add .wasm" button in this session. */
+  list(): string[];
+  /** Run a user-dropped .wasm (bytes, or the name it was added under).
+   *  Inputs land in /work; outputs are harvested recursively. */
+  run(wasm: ArrayBuffer | string, opts: {
     tool: string;                             // argv[1]
     args?: string[];                          // appended after tool id
     params?: unknown;                          // written to /work/params.json
@@ -253,6 +256,29 @@ Contract details pinned by #5: the preopen is `fds[3]` named exactly `/work`; `a
 `{ debug: false }` is mandatory; inputs are `readonly` and only fail at write time; harvesting walks nested
 directories, so `tiles/15/4779/16383.png` survives; `_start` is synchronous and **cannot be cancelled** — a
 plugin that exceeds its wall-clock budget is killed by terminating the worker (§7).
+
+**Status (M2 slice 2): `ctx.plugin` is implemented** — `src/worker/runner/plugin.ts` hosts the module,
+`plugin-api.ts` shapes the result. Decisions the code pins, beyond the contract above:
+
+- **`run` also accepts a name**: `run("ndvi.wasm", …)` runs a plugin added with the page's "Add .wasm" button. A
+  sandboxed script cannot fetch or read files, so the upload channel (worker-protocol §2 `plugin`) is the only way
+  bytes reach it. `list()` names what this session has added; an unknown name is `INVALID_INPUT` with the known
+  names in `hint`.
+- **`params.json` and the inputs are never harvested back.** They sit in the same `/work` on the way in, so a naive
+  walk would report them as plugin output. Only files the plugin created are returned.
+- **A non-zero exit and a trap are results, not throws**: `code` and `trap` describe them, `files` still holds
+  whatever was written before the failure, and `item` is still built. Only an instantiation failure (a file that is
+  not a wasm32-wasip1 module) raises `PLUGIN_TRAP` — nothing in the plugin ran.
+- **Asset hrefs stay `local://<runId>/<path>`** with `processed_by: "plugin"`: the distinction a reader needs is
+  *who* computed it, and the bytes are in `files` either way.
+- **Wall-clock budget: 30 s per `_start`, enforced from the main thread** (`client.ts`). The worker reports
+  `pluginStarted` immediately before blocking, main arms a timer, and on expiry terminates and replaces the worker
+  (worker-protocol §2 *Worker death*) with `error { code: "PLUGIN_TRAP" }`. A plugin that traps inside wasm does
+  **not** cost a worker restart — the trap is caught and returned.
+- **Plugin output is not memory-budgeted** for the same reason tool output is not (§9 counts handles and
+  `CogBytes`); the harvested files do count once they come back as `ArrayBuffer`s.
+- **Bounds are best-effort**: the first produced raster is read with `GeoTiffReader.bounds_lonlat()` (lib wasm only,
+  6.8 MB, never the 24 MB CLI), and a non-georeferenced or unreadable output falls back to the null bbox.
 
 ## 6. `ctx.openeo` — cloud jobs (token-in)
 

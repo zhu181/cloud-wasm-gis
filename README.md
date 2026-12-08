@@ -5,7 +5,15 @@ WebAssembly, and renders the result on the GPU — no backend, no API key. Plann
 [`docs/design/frontend-gis-prototype.md`](docs/design/frontend-gis-prototype.md); decisions live in
 [`docs/adr/`](docs/adr/); the prototype's contract is [`docs/ctx-api.md`](docs/ctx-api.md).
 
-Current state: **scaffold only** (M1 not started). The page renders a milestone list.
+Current state: **M1 shipped, M2 in progress.** Draw a box → Sentinel-2 scenes → COG windows →
+NDVI layer in the browser, plus two local wasm surfaces under the script's `ctx`:
+
+- `ctx.run` — the five curated geolibre-wasm tools (`listTools`, `tool`, `rasterCalculator`), loaded
+  lazily so the first page view pays nothing.
+- `ctx.plugin` — drop your own wasm32-wasip1 module with "Add .wasm" and run it against `/work`;
+  a hung plugin is killed by replacing the worker (30 s budget).
+
+The openEO chain (M3) is not wired yet.
 
 ## Commands
 
@@ -18,8 +26,8 @@ vp dev                # dev server at http://localhost:5173/cloud-wasm-gis/
 vp build              # typecheck + production build into dist/
 vp check              # format + lint + types — the single gate
 vp check --fix        # same, writing fixes
-vp test               # Vitest (no tests yet)
-npm run test:e2e      # Playwright smoke test (starts vp dev itself)
+vp test               # Vitest (unit: worker runner, protocol, client)
+npm run test:e2e      # Playwright (smoke, star chain, kernel, plugin; starts vp dev itself)
 ```
 
 The site is served from `https://zhu181.github.io/cloud-wasm-gis/`, so `base` is

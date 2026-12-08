@@ -6,6 +6,7 @@ import { MapView } from "./map/MapView.tsx";
 import type { MapLayer } from "./map/layers.ts";
 import { layerProvenance } from "./map/layers.ts";
 import { LoginPanel } from "./shell/LoginPanel.tsx";
+import { PluginPanel } from "./shell/PluginPanel.tsx";
 import { discoverBackend, type BackendConfig } from "./backend-config.ts";
 import { createWorkerClient } from "./worker/client.ts";
 import type { WorkerClient } from "./worker/client.ts";
@@ -29,6 +30,7 @@ export default function App() {
   const [drawing, setDrawing] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+  const [plugins, setPlugins] = useState<string[]>([]);
 
   const workerRef = useRef<WorkerClient | null>(null);
   const tokenRef = useRef<string | null>(null); // memory only: never localStorage, never a log
@@ -87,6 +89,9 @@ export default function App() {
       }
       case "progress":
         break;
+      case "pluginStarted":
+        // Nothing to show: the console line for the plugin arrives in `result`.
+        break;
       case "layer": {
         if (msg.payload.kind !== "png") {
           // COG/geojson payloads arrive with the M2 layer styles slice.
@@ -119,6 +124,7 @@ export default function App() {
         setRunError(null);
         setLogs((prev) => [
           ...prev.slice(-199),
+          ...msg.stdout,
           `run finished in ${Math.round(msg.durationMs)} ms`,
         ]);
         break;
@@ -137,6 +143,11 @@ export default function App() {
     setRunError(null);
     setRunning(true);
     client.run(runPrelude(bboxOverride, selectedRef.current) + script);
+  }
+
+  function addPlugin(name: string, wasm: ArrayBuffer): void {
+    workerRef.current?.addPlugin(name, wasm);
+    setPlugins((prev) => (prev.includes(name) ? prev : [...prev, name]));
   }
 
   function handleBbox(next: BBox): void {
@@ -193,6 +204,7 @@ export default function App() {
             onSelect={(id) => setSelectedItemId(id)}
           />
           <LayerPanel layers={layers} />
+          <PluginPanel plugins={plugins} onAdd={addPlugin} />
           <LoginPanel
             backend={backend}
             onToken={(token) => {

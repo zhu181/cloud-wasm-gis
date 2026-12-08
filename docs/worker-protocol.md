@@ -69,12 +69,14 @@ export type ToWorker =
   | { type: "init"; accessToken: string | null }          // pasted openEO token, memory-only
   | { type: "openEOConnect"; runId: RunId; token: string } // re-connect with a fresh token
   | { type: "run"; runId: RunId; code: string }
+  | { type: "plugin"; name: string; wasm: ArrayBuffer }   // upload, transferred, kept per worker
   | { type: "cancel"; runId: RunId }
   | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string };
 
 /** Worker → main. */
 export type FromWorker =
   | { type: "ready"; protocol: 1 }
+  | { type: "pluginStarted"; runId: RunId; tool: string } // arms main's _start watchdog
   | { type: "progress"; runId: RunId; fraction: number; label?: string }
   | { type: "log"; runId: RunId; level: "debug" | "info" | "warn" | "error"; message: string; data?: unknown }
   | { type: "layer"; runId: RunId; layerRequestId: string; payload: LayerPayload; item: StacItem; name: string; style?: unknown }
@@ -103,15 +105,17 @@ Semantics, per message:
 | `init` | Sent once after `ready`. Delivers the pasted openEO token (ADR-0010) and, implicitly, baseline config. Never persisted on either side. |
 | `openEOConnect` | Script-independent token refresh; resolves as an empty `result` for that `runId`. |
 | `run` | The only entry point for user code. The worker enforces **serial** execution (ADR-0004): a second `run` while one is active is not queued — it is rejected immediately with `error { code: "INTERNAL", hint: "a run is already active" }`; the UI keeps the run button disabled until `result`/`error`. |
+| `plugin` | Uploads one `.wasm` for `ctx.plugin.run`, as `{ name, wasm }`. The buffer is transferred; the worker keeps it for its lifetime and drops it on restart, so main re-sends every upload (from its own copy) in the handshake after a respawn. |
 | `cancel` | Cooperative for scripts (`ctx.checkCancel()` per ctx-api §7): the worker sets the cancel flag, and the run terminates via the normal paths — a `result` if it finished first, otherwise `error { code: "CANCELED" }`. Layers already acked stay on the map. For plugins (WASI `_start` is synchronous) the runner escalates to `worker.terminate()`; see *Worker death* below. |
 | `layerAdded` | The ack for a `layer` request; see §3. |
+| `pluginStarted` | Sent immediately before a plugin's `_start`. `_start` is one synchronous call that no message can interrupt, so this is main's only chance to arm a wall-clock watchdog (`PLUGIN_BUDGET_MS`, default 30 s). It also marks the run as `pluginRunning`, which is what makes `cancel` escalate. |
 | `progress` | `fraction` ∈ [0,1]; already throttled to 10 Hz inside `log.ts` (ctx-api §9). No streaming frames beyond this; backpressure is not needed at v1 scale because runs are serial and the channel is main→UI only. |
 | `log` | `data`, if present, must be structured-cloneable; the runner stringifies anything else before sending. |
 | `layer` | A `ctx.map.addLayer(...)` call. `layerRequestId` correlates the ack. The worker **keeps the promise pending** until `layerAdded` arrives (or the run ends). |
 | `result` | Terminal success. `item` is the ADR-0005 normalisation of the run's final output; `stdout` is the merged tool/stdout array for the console pane. |
 | `error` | Terminal failure. Exactly one of `result`/`error` arrives per `runId`; after either, the run is over and the next `run` is accepted. |
 
-**Worker death.** After a plugin trap, OOM, or cancel escalation the worker is terminated (ctx-api §10 rule 6). Main detects it (`worker.onerror` / no `ready` on restart) and **synthesises** the terminal message locally: `error { code: "PLUGIN_TRAP", message: "worker terminated", hint: "wasm kernel reloading" }` (or `code: "CANCELED"` if a cancel was pending), then recreates the worker with `?worker` and re-sends `init`. The ~24 MB wasm reload is the accepted cost (ADR-0004).
+**Worker death.** After a budget overrun, a crash, or cancel escalation the worker is terminated (ctx-api §10 rule 6). Main detects it (`worker.onerror` / no `ready` on restart) and **synthesises** the terminal message locally: `error { code: "PLUGIN_TRAP", message: "worker terminated", hint: "wasm kernel reloading" }` (or `code: "CANCELED"` if a cancel was pending), then recreates the worker, re-sends `init` and all uploaded plugins. A plugin that merely *traps* does not kill the worker — the trap is caught and returned in `PluginResult.trap` (ctx-api §5); only a `_start` that never returns, an OOM, or an explicit cancel ends the worker. The ~24 MB wasm reload is the accepted cost (ADR-0004).
 
 ### Transferables
 

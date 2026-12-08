@@ -61,6 +61,7 @@ export interface Kernel {
 }
 
 let kernelPromise: Promise<Kernel> | null = null;
+let libPromise: Promise<typeof import("geolibre-wasm")> | null = null;
 
 /** Fetches one vendored wasm binary, with the 404 message a developer needs. */
 async function fetchWasm(path: string, rt: KernelRuntime): Promise<Uint8Array<ArrayBuffer>> {
@@ -82,6 +83,23 @@ async function fetchWasm(path: string, rt: KernelRuntime): Promise<Uint8Array<Ar
   return bytes;
 }
 
+/** The lib wasm alone (6.8 MB). Georeferencing reads need it; the CLI does
+ *  not, so a plugin-only run never pays for the 24 MB kernel. */
+function ensureLib(rt: KernelRuntime): Promise<typeof import("geolibre-wasm")> {
+  libPromise ??= (async () => {
+    const [lib, libBytes] = await Promise.all([
+      import("geolibre-wasm"),
+      fetchWasm(GEOLIBRE_WASM.lib, rt),
+    ]);
+    await lib.default({ module_or_path: libBytes });
+    return lib;
+  })().catch((e: unknown) => {
+    libPromise = null; // a failed load must not poison later runs
+    throw toCtxError(e, "TOOL_FAILED");
+  });
+  return libPromise;
+}
+
 /** Loads (once) and returns the kernel. Errors are normalised: both wasm
  *  packages reject with bare strings when something goes wrong. */
 export function loadKernel(rt: KernelRuntime): Promise<Kernel> {
@@ -90,14 +108,12 @@ export function loadKernel(rt: KernelRuntime): Promise<Kernel> {
       version: GEOLIBRE_WASM_VERSION,
     });
     try {
-      const [lib, tools, libBytes, cliBytes] = await Promise.all([
-        import("geolibre-wasm"),
+      const [, tools, cliBytes] = await Promise.all([
+        ensureLib(rt),
         import("geolibre-wasm/tools"),
-        fetchWasm(GEOLIBRE_WASM.lib, rt),
         fetchWasm(GEOLIBRE_WASM.cli, rt),
       ]);
       rt.checkCancel();
-      await lib.default({ module_or_path: libBytes });
       await tools.initTools(cliBytes);
       rt.log.info("analysis kernel ready");
       return {
@@ -115,6 +131,7 @@ export function loadKernel(rt: KernelRuntime): Promise<Kernel> {
 /** Test seam: drop the cached module (the worker itself never needs this). */
 export function resetKernelForTests(): void {
   kernelPromise = null;
+  libPromise = null;
 }
 
 /** `--flag=value` from a plain object, skipping undefined. */
@@ -131,12 +148,16 @@ function hasFlag(args: string[], name: string): boolean {
   return args.some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
 }
 
-function itemFromFiles(
-  tool: V1ToolId,
-  files: Record<string, ArrayBuffer>,
-  runId: string,
-  bbox: [number, number, number, number] | null,
-): StacItem {
+/** The ADR-0005 item for any run's produced files (tools and plugins alike). */
+export function filesToItem(options: {
+  id: string;
+  tool: string;
+  files: Record<string, ArrayBuffer>;
+  runId: string;
+  bbox: [number, number, number, number] | null;
+  processedBy: "local" | "plugin";
+}): StacItem {
+  const { id: itemId, tool, files, runId, bbox, processedBy } = options;
   const assets: StacItem["assets"] = {};
   for (const [path, buffer] of Object.entries(files)) {
     assets[path] = {
@@ -150,13 +171,13 @@ function itemFromFiles(
   }
   return {
     type: "Feature",
-    id: `tool-${tool}-${runId}`,
+    id: itemId,
     collection: "local",
     bbox: bbox ?? [0, 0, 0, 0],
     geometry: null,
     properties: {
       datetime: new Date().toISOString(),
-      processed_by: "local",
+      processed_by: processedBy,
       tool,
       files: Object.keys(files),
     },
@@ -237,12 +258,19 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
         cause: raw.stdout.join("\n"),
       });
     }
-    const bbox = await firstBbox(files);
+    const bbox = await boundsOfFirstCog(files, rt);
     return {
       exitCode: raw.exitCode,
       stdout: raw.stdout,
       files,
-      item: itemFromFiles(id, files, rt.runId, bbox),
+      item: filesToItem({
+        id: `tool-${id}-${rt.runId}`,
+        tool: id,
+        files,
+        runId: rt.runId,
+        bbox,
+        processedBy: "local",
+      }),
     };
   };
 
@@ -298,13 +326,14 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
 /** Best-effort WGS84 envelope for the item, read from the first output raster.
  *  The kernel's reader is synchronous and throws bare strings, so failures
  *  leave the item without a bbox rather than failing the run. */
-async function firstBbox(
+export async function boundsOfFirstCog(
   files: Record<string, ArrayBuffer>,
+  rt: KernelRuntime,
 ): Promise<[number, number, number, number] | null> {
   const first = Object.values(files).find((buffer) => buffer.byteLength > 0);
   if (first === undefined) return null;
   try {
-    const { GeoTiffReader } = await import("geolibre-wasm");
+    const { GeoTiffReader } = await ensureLib(rt);
     const reader = new GeoTiffReader(new Uint8Array(first));
     try {
       const bounds = reader.bounds_lonlat();

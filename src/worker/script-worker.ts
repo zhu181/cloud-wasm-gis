@@ -62,6 +62,9 @@ function openEoResultItem(): StacItem {
 
 export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
   let active: ActiveRun | null = null;
+  /** Plugins uploaded from the page, kept for this worker's lifetime
+   *  (worker-protocol §2 `plugin`). */
+  const plugins = new Map<string, ArrayBuffer>();
   // openEO token handling (init/openEOConnect payload storage) arrives with
   // the openEO client slice; this slice only accepts the handshake messages.
 
@@ -83,6 +86,7 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
         registerLayerAck: (layerRequestId, resolve) => {
           run.layerAcks.set(layerRequestId, resolve);
         },
+        plugins,
       });
       const script = compileScript(code);
       const value = await script(ctx);
@@ -120,6 +124,9 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
       switch (msg.type) {
         case "init":
           // Token storage arrives with the openEO client slice.
+          break;
+        case "plugin":
+          plugins.set(msg.name, msg.wasm);
           break;
         case "openEOConnect":
           // Script-independent token refresh resolves as an empty result
