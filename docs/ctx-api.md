@@ -1,6 +1,6 @@
 # `ctx` v1 — the script-facing contract
 
-Status: **proposed** (answers #8). This file *is* the source of truth: the Monaco `ctx.d.ts` shipped to the
+Status: **pinned v1** (resolves #8; raster reads go through `await ctx.raster.window(...)`). This file *is* the source of truth: the Monaco `ctx.d.ts` shipped to the
 editor is generated from the declarations below, and the worker implements them literally. Signatures marked
 **[pinned]** are copied from a real package (see `research/`), not invented.
 
@@ -94,25 +94,23 @@ be a script's job. It returns a signed URL and refreshes transparently on `403`.
 
 ```ts
 interface RasterApi {
-  /** Range-fetch a COG. Whole-file by default; `window` streams only the header + needed tiles. */
+  /** The primary path. Given an item, streams header + needed tiles only; given bytes, decodes in place. */
+  window(source: StacItem | CogBytes | ArrayBuffer, q: {
+    asset?: string;                          // item path only; default "visual" | first raster asset
+    bbox?: BBox;                             // WGS84; reprojected to the raster CRS internally
+    level?: number;                          // overview index; inferred from window size
+    size?: number;                           // target longest edge in px; picks the overview
+  }): Promise<RasterWindow>;
+
+  /** Whole-file fetch. Only when a script truly needs every band of every pixel (e.g. global stats). */
   load(item: StacItem, opts?: {
-    asset?: string;                         // default "visual" | first raster asset
+    asset?: string;                          // default "visual" | first raster asset
     window?: BBox;                           // -> CogStream path
     level?: number;                          // overview index; inferred from window size
   }): Promise<CogBytes>;
 
   /** Open in-memory COG bytes. Synchronous underlying call; the wasm handle must be disposed. */
   open(bytes: CogBytes | ArrayBuffer): RasterHandle;
-
-  /**
-   * Windowed read without materialising the whole file. Uses
-   * `CogStream.tiles_for_window()` + `decode_tile_f64()` under the hood [pinned].
-   */
-  window(bytes: CogBytes | ArrayBuffer, q: {
-    bbox?: BBox;
-    level?: number;
-    size?: number;                           // target longest edge in px; picks the overview
-  }): Promise<RasterWindow>;
 
   readBand(handle: RasterHandle, band: number): Float64Array;      // [pinned] read_band_f64
 
@@ -130,9 +128,12 @@ interface RasterApi {
 
 Rules the implementation must honour:
 
-- `load()` never opens the whole file when `window` is set: header probe (256 KiB, doubling, cap 8 MiB), then
-  `fetch` with `Range` asserting `206`, then tile fetch per `tiles_for_window`. A `200` reply to a range request
-  is `RangeUnsupported` (§6), not a silent full download.
+- `window()` is the default read path and **does the network itself**: item → `asset()`-signed URL → header probe
+  (256 KiB, doubling, cap 8 MiB — the `openCogStream` loop of `tools.mjs:723-745`), then `fetch` with `Range`
+  asserting `206`, then per-tile fetch via `CogStream.tiles_for_window()` + `decode_tile_f64()` [pinned], mosaicked
+  with edge clipping (border tiles are full-size, per `research/geolibre-wasm-api.md`). A `200` reply to a range
+  request is `RangeUnsupported` (§6), not a silent full download. The whole-file `load()` path exists for scripts
+  that genuinely need every pixel; it must not be what a bbox AOI flows through.
 - `open()`/`window()` produce handles holding wasm memory; the runner disposes them at script end even if the
   script forgets (§9).
 - `readBand` is blocking: it returns a plain `Float64Array` copy that survives the handle.
