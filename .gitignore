@@ -26,3 +26,9 @@ npm-debug.log*
 
 # Throwaway spike scratch (issue #10)
 .spike-tmp/
+
+# Wrangler's local state (deploy artifacts, dry-run bundles)
+.wrangler/
+
+# Optional local backend pointer (docs/thin-backend.md §4) — never committed
+/public/config.json

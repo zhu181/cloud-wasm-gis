@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import react from "@vitejs/plugin-react";
@@ -36,7 +38,24 @@ function thinBackend(): Plugin {
     apply: "serve",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (!req.url || !new URL(req.url, "http://localhost").pathname.startsWith("/api/")) {
+        if (!req.url) return next();
+        const pathname = new URL(req.url, "http://localhost").pathname;
+        // The page asks for `${BASE_URL}config.json` (vite `base` is not "/");
+        // accept the base-less spelling too so a hand-typed URL behaves.
+        const base = server.config.base.replace(/\/$/, "");
+        if (
+          (pathname === "/config.json" || pathname === `${base}/config.json`) &&
+          !existsSync(resolve("public/config.json"))
+        ) {
+          // Without this, Vite's SPA fallback answers config.json with index.html
+          // and discovery warns about unparsable JSON. A real 404 is what the
+          // deployed page sees (docs/thin-backend.md §3).
+          res.statusCode = 404;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: "no backend configured" }));
+          return;
+        }
+        if (!pathname.startsWith("/api/")) {
           return next();
         }
         try {

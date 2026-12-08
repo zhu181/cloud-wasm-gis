@@ -1,0 +1,12 @@
+# Optional thin backend (ADR-0011, docs/thin-backend.md §5).
+#
+# One handler, Workers-shaped on purpose: `server/backend.ts` uses only Web
+# APIs, so this file is both the payload of the dev-only Vite middleware and
+# the deployed Worker. No bindings, no KV, no secrets — the byte proxy is
+# authorless and the broker keeps no state.
+name = "cloud-wasm-gis-backend"
+main = "server/backend.ts"
+compatibility_date = "2026-12-01"
+
+# `*.workers.dev` is enough: the page only needs a URL for `config.json`.
+workers_dev = true

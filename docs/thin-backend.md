@@ -189,7 +189,9 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
   second process is rejected. Build output is unaffected: `vp build` ships no
   backend. To exercise the backend locally, drop an untracked
   `public/config.json` with `{ "backendUrl": "http://localhost:5173" }`
-  (or omit it to test the no-backend path — that is the default).
+  (gitignored; omit it to test the no-backend path — that is the default, and
+  the middleware then answers a real `404` for `config.json` instead of
+  letting Vite's SPA fallback hand discovery an `index.html`).
 - `env` is unused locally; on Cloudflare it is where platform knobs (e.g.
   allowlist overrides) would arrive, not secrets — there are none to keep.
 
@@ -199,12 +201,26 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
   Pages deploy never changes: no `config.json` committed, so the default
   artifact is backend-free and the smoke test stays green.
 - **Backend**: optional, on any host — **documented default: Cloudflare
-  Workers** (the handler drops in unchanged); Vercel Edge Functions are the
-  noted alternative (same `fetch(Request)` shape, adapter only).
-- **Configuring the page**: hosting a backend means committing (or
-  inject-at-deploy) a `config.json` with `{"backendUrl": "https://<host>"}`
-  into the Pages artifact — that commit is itself the feature flag, and
-  omitting it is the tested no-backend default.
+  Workers** (the handler drops in unchanged). `wrangler.toml` at the repo root
+  points `main` at `server/backend.ts` with no bindings, no KV and no secrets;
+  `npm run backend:dry-run` bundles it locally (7 KiB) and
+  `npm run backend:deploy` ships it. Vercel Edge Functions remain the noted
+  alternative (same `fetch(Request)` shape, adapter only).
+- **Deploy pipeline**: `.github/workflows/backend.yml` runs on any change to
+  `server/**` or `wrangler.toml`. It always bundles (so a Node import or a
+  stray `env` write fails without an account), and the two credential-gated
+  steps — `wrangler deploy`, then a `curl` of `/api/health` asserting
+  `{"version":1}` — skip cleanly when the secrets are absent. Human setup,
+  once: create the Worker under the Cloudflare account, add the repository
+  secrets `CLOUDFLARE_API_TOKEN` (Workers:Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+  That step needs account access, so it is the one thing no agent can do.
+- **Configuring the page**: hosting a backend means putting a `config.json`
+  with `{"backendUrl": "https://<host>"}` into the Pages artifact. This repo
+  injects it at build time from the repository **variable** `BACKEND_URL`
+  (Settings → Actions → Variables) — unset, no file is written and the tested
+  no-backend default ships. Deliberately not a committed file: a regression in
+  the deploy must not be able to break discovery for everyone, and
+  `public/config.json` is gitignored for the local case (§4).
 - **CORS**: the backend must echo only `https://zhu181.github.io` (and
   `http(s)://localhost:*` for dev) as `Access-Control-Allow-Origin`, with
   `Vary: Origin`, `Allow-Methods: GET, POST, OPTIONS`,

@@ -32,6 +32,12 @@ jobs:
       - name: Smoke test the built site
         run: |
           npm run test:e2e -- --reporter=list
+      # The optional thin backend is a repo variable, not a committed file: a
+      # backend-less artifact stays the default and the tested one
+      # (docs/thin-backend.md §3/§5, ADR-0011).
+      - name: Point the page at the optional backend
+        if: vars.BACKEND_URL != ''
+        run: printf '{"backendUrl":"%s"}\n' "${{ vars.BACKEND_URL }}" > dist/config.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

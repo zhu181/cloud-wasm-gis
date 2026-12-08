@@ -1,0 +1,62 @@
+name: backend
+
+# Deploy the optional thin backend (ADR-0011, docs/thin-backend.md §5).
+#
+# The Worker holds no state, no KV and no secrets, so it can be redeployed on
+# every change without coordination. The deploy step is skipped — not failed —
+# when the Cloudflare credentials are absent, so a fork without an account
+# still gets the bundle check.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "wrangler.toml"
+      - "package.json"
+      - ".github/workflows/backend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Same bundle the deploy would upload: catches a handler that drifts from
+      # the Workers runtime (a Node import, a write to `env`) without any account.
+      - name: Bundle the Worker
+        run: npx wrangler deploy --dry-run
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set; skipping the deploy (docs/thin-backend.md §5)."
+            exit 0
+          fi
+          npx wrangler deploy
+      # The page only trusts a backend that answers /api/health with a version
+      # its own discovery understands; this is the deployment smoke check.
+      - name: Smoke the deployed backend
+        if: vars.BACKEND_URL != ''
+        run: |
+          set -euo pipefail
+          body=$(curl -fsS "${{ vars.BACKEND_URL }}/api/health")
+          echo "$body"
+          case "$body" in
+            *'"version":1'*) ;;
+            *) echo "unexpected /api/health payload: $body" >&2; exit 1 ;;
+          esac

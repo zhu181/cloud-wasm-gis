@@ -191,7 +191,9 @@ a user step**. ADR-0011's backend-absent path is an explicit item below.
    remove the fallback.
 6. **Byte proxy (local, no CDSE credits).** Drop an untracked
    `public/config.json` with `{"backendUrl": "http://localhost:5173"}`, run
-   `vp dev`, and curl `{backendUrl}/api/health` (expect `{"version":1}`) and
+   `vp dev` (with that file absent the dev server answers `404` for
+   `config.json`, matching the deployed page), and curl
+   `{backendUrl}/api/health` (expect `{"version":1}`) and
    `/api/fetch?url=<urlencoded CDSE asset>` (expect CDSE's own status relayed,
    `Access-Control-Expose-Headers` present, `Range` honoured with `206`).
    Reload the page: DevTools shows a `config.json` request followed by the
