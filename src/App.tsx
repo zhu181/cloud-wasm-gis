@@ -1,3 +1,7 @@
+import { useEffect, useRef, useState } from "react";
+import { discoverBackend, type BackendConfig } from "./backend-config.ts";
+import { LoginPanel } from "./LoginPanel.tsx";
+
 const milestones = [
   {
     id: "M1",
@@ -20,6 +24,19 @@ const milestones = [
 ];
 
 export default function App() {
+  const [backend, setBackend] = useState<BackendConfig | null>(null);
+  const tokenRef = useRef<string | null>(null); // memory only: never localStorage, never a log
+
+  useEffect(() => {
+    let alive = true;
+    void discoverBackend(import.meta.env.BASE_URL).then((config) => {
+      if (alive) setBackend(config);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   return (
     <main className="app">
       <header>
@@ -45,6 +62,13 @@ export default function App() {
           ))}
         </ul>
       </section>
+
+      <LoginPanel
+        backend={backend}
+        onToken={(token) => {
+          tokenRef.current = token;
+        }}
+      />
 
       <footer>
         <p>

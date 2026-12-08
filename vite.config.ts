@@ -1,5 +1,79 @@
+import { Readable } from "node:stream";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import react from "@vitejs/plugin-react";
 import { defineConfig, lazyPlugins } from "vite-plus";
+import type { Plugin } from "vite-plus";
+import backend from "./server/backend.ts";
+
+// Thin backend, local slice (ADR-0011 / #16): a dev-only middleware wrapping the
+// Workers-shaped handler. Build output is unaffected — `vp build` ships no
+// backend, which is what the no-backend Playwright test asserts by construction.
+
+function readBody(req: import("node:http").IncomingMessage): Promise<Uint8Array | undefined> {
+  if (req.method === "GET" || req.method === "HEAD") return Promise.resolve(undefined);
+  return new Promise((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(new Uint8Array(chunk)));
+    req.on("error", reject);
+    req.on("end", () => resolve(chunks.length > 0 ? concat(chunks) : undefined));
+  });
+}
+
+function concat(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+function thinBackend(): Plugin {
+  return {
+    name: "thin-backend",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url || !new URL(req.url, "http://localhost").pathname.startsWith("/api/")) {
+          return next();
+        }
+        try {
+          const body = await readBody(req);
+          const headers = new Headers();
+          for (const [name, value] of Object.entries(req.headers)) {
+            if (
+              typeof value === "string" &&
+              !["host", "connection", "content-length"].includes(name)
+            ) {
+              headers.set(name, value);
+            }
+          }
+          const request = new Request(`http://localhost${req.url}`, {
+            method: req.method,
+            headers,
+            body,
+          });
+          const response = await backend.fetch(request);
+          res.statusCode = response.status;
+          response.headers.forEach((value, name) => {
+            if (name !== "transfer-encoding") res.setHeader(name, value);
+          });
+          if (response.body === null) {
+            res.end();
+          } else {
+            Readable.fromWeb(response.body as NodeWebReadableStream).pipe(res);
+          }
+        } catch (error) {
+          res.statusCode = 500;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: String(error) }));
+        }
+      });
+    },
+  };
+}
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -18,6 +92,11 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+  },
+  test: {
+    // *.spec.ts files belong to Playwright (`vp exec playwright test`), not vitest.
+    // Without this, `vp test run` sweeps tests/smoke.spec.ts in and fails the suite.
+    exclude: ["**/*.spec.ts"],
   },
   fmt: {},
   lint: {
@@ -43,5 +122,5 @@ export default defineConfig({
       },
     ],
   },
-  plugins: lazyPlugins(() => [react()]),
+  plugins: lazyPlugins(() => [react(), thinBackend()]),
 });
