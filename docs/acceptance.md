@@ -117,9 +117,13 @@ per §4. Grounded in the pinned plugin contract (`docs/ctx-api.md` §5; #5).
    *Expect:* it executes; produced files land in `result.files` and every file
    is exposed as assets on the returned ADR-0005 STAC Item
    (`processed_by: "plugin"`).
-2. **Render.** `ctx.map.addLayer` the plugin's output on the same scene.
+2. **Render.** `ctx.map.addLayer("out", result.files["out.tif"], { item: result.item })`
+   on the same scene — the item in `opts` is what carries `processed_by: "plugin"`
+   through to the layer panel; without it the layer is attributed `local`.
    *Expect:* layer appears in the registry with provenance `plugin`, drawn at
    correct georeferenced bounds (compare against the star chain's NDVI layer).
+   A COG output renders on the GPU (`tests/cog-layer.spec.ts` covers that path
+   with `ctx.raster.load` bytes instead of a plugin file).
 3. **/work contract.** Script reads `stdout`, confirms inputs were mounted by
    filename and outputs harvested from `/work` (nested paths survive).
    *Expect:* matches the pinned contract: `fds[3]` = `/work`,

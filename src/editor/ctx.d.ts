@@ -140,6 +140,10 @@ interface MapApi {
       min?: number; // default: palette-dependent (ndvi −1..1, gray from data)
       max?: number;
       opacity?: number; // 0..1, default 1
+      /** Provenance for the layer's STAC item; default: a synthesized
+       *  `local://<runId>/<name>` item with processed_by "local". Pass the
+       *  `item` a plugin/tool returned to keep `processed_by: "plugin"`. */
+      item?: StacItem;
     },
   ): Promise<string>;
   /** Draws COG bytes on the GPU (deck.gl): e.g. `ctx.raster.writeCOG(...)` or a
@@ -151,6 +155,7 @@ interface MapApi {
     opts?: {
       bbox?: BBox; // provenance only; does not place the layer
       opacity?: number; // 0..1, default 1
+      item?: StacItem; // provenance; pass the plugin/tool item to keep its processed_by
     },
   ): Promise<string>;
 }

@@ -65,6 +65,7 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
         min?: number;
         max?: number;
         opacity?: number;
+        item?: StacItem;
       },
     ) {
       checkCancel();
@@ -78,7 +79,9 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
           runId: hooks.runId,
           layerRequestId,
           payload,
-          item: localLayerItem(name, bbox),
+          // ADR-0005: a plugin/tool item passed by the script keeps its own
+          // provenance (processed_by "plugin", its local:// assets).
+          item: opts?.item ?? localLayerItem(name, bbox),
           name,
         });
         return ack;

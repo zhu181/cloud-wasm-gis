@@ -203,4 +203,38 @@ describe("ctx.map.addLayer round-trip (worker-protocol §2)", () => {
     }
     expect(error?.type === "error" ? error.error.code : null).toBe("INVALID_INPUT");
   });
+
+  it("keeps the provenance item a script passes (plugin → layer attribution)", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    bus.handle({
+      type: "run",
+      runId: "r-prov",
+      code: `
+        await ctx.map.addLayer("out", new Uint8Array([1, 2, 3]).buffer, {
+          item: {
+            type: "Feature",
+            id: "plugin-out",
+            collection: "local",
+            bbox: [5, 52, 5.1, 52.1],
+            geometry: null,
+            properties: { datetime: "2024-06-01T00:00:00Z", processed_by: "plugin", layer: "out" },
+            assets: { out: { href: "local://r-prov/out.tif", type: "image/tiff" } },
+          },
+        });
+      `,
+    });
+
+    const deadline = Date.now() + 2000;
+    let layer = posted.find((msg) => msg.type === "layer");
+    while (layer === undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      layer = posted.find((msg) => msg.type === "layer");
+    }
+    if (layer?.type !== "layer") throw new Error("no layer message");
+    // No synthesized `layer-out` item: the script's own item survives intact.
+    expect(layer.item.id).toBe("plugin-out");
+    expect(layer.item.properties.processed_by).toBe("plugin");
+    expect(layer.item.assets.out?.href).toBe("local://r-prov/out.tif");
+  });
 });
