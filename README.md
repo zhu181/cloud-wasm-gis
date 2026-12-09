@@ -60,6 +60,7 @@ vp check              # format + lint + types — the single gate
 vp check --fix        # same, writing fixes
 vp test               # Vitest (unit: worker runner, protocol, client)
 npm run test:e2e      # Playwright (smoke, star chain, kernel, plugin, COG layer, login)
+npm run budget        # the §2 gate: run→layer, split into network vs the page's own work
 ```
 
 The site is served from `https://zhu181.github.io/cloud-wasm-gis/`, so `base` is

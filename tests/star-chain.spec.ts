@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { collectErrors } from "./helpers/console.ts";
 
 /**
  * Star-chain smoke: bbox → Sentinel-2 → COG → NDVI → layer present (M1).
@@ -56,11 +57,7 @@ test.describe("star chain (M1)", () => {
   test("bbox → Sentinel-2 → COG → NDVI → layer present", async ({ page }) => {
     test.setTimeout(300_000);
 
-    const consoleErrors: string[] = [];
-    page.on("console", (message) => {
-      if (message.type() === "error") consoleErrors.push(message.text());
-    });
-    page.on("pageerror", (error) => consoleErrors.push(error.message));
+    const consoleErrors = collectErrors(page);
 
     await page.goto("/");
 

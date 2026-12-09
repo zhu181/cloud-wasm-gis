@@ -1,11 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { collectErrors } from "./helpers/console.ts";
 
 test("the shell renders and stays quiet", async ({ page }) => {
-  const consoleErrors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
-  });
-  page.on("pageerror", (error) => consoleErrors.push(error.message));
+  const consoleErrors = collectErrors(page);
 
   await page.goto("/");
 
@@ -20,8 +17,7 @@ test("the shell renders and stays quiet", async ({ page }) => {
 // The no-backend invariant (ADR-0011 / #16): with no config.json, only the paste
 // box is offered and discovery degrades silently (a warn is fine, an error is not).
 test("with no backend configured, only the paste box is offered", async ({ page }) => {
-  const consoleErrors: string[] = [];
-  page.on("pageerror", (error) => consoleErrors.push(error.message));
+  const consoleErrors = collectErrors(page);
 
   await page.goto("/");
 

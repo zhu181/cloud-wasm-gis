@@ -104,6 +104,14 @@ reference machine (or any machine, with its numbers recorded), appended to the
 evidence log (§4). CI asserts the chain *works*; the reference machine asserts
 it is *fast*.
 
+**How to measure it.** `node scripts/measure-budget.mjs` (against `vp preview` of a build, or
+`APP_URL` pointing anywhere) runs the star chain like `tests/star-chain.spec.ts` and then splits the
+click→first-frame interval in two: the wall clock of the S3 band range reads, and everything else
+(decode, NDVI, worker→main transfer, paint). One number says pass/fail; the split says whose fault a
+slow run is. The first measurement on the author's machine is in §5 — it is over budget, and the
+split shows the page's own share is under a second while the network delivered 0.42 Mbps against
+the 50 Mbps the gate assumes.
+
 **"Small data", numerically.** The spike pinned the size-independent fixed
 costs: worker→main transfer ≈ 0.14 s, `COGSource.open` header decode ≈ 0.55 s
 (`evidence/timings.json`: B01 2.15 MiB — `transferMs` 138.3, `openMs` 550),
@@ -224,14 +232,19 @@ table. Automated gates point at the workflow run.
 | 2026-12-08 | M2 COG bytes → GPU, automated (§1) | same | `ctx.raster.load` on a live SCL asset → deck.gl layer row `data-kind="cog"` — 3.5 s | run 48064021835 (`cog-layer.spec.ts:20`); **one flake in eight runs** (first attempt timed out at 4 min, retry passed in 3.5 s) — run 48080354316 |
 | 2026-12-08 | **M3** login guard, automated (§1) | same | expired token refused from `exp` with zero requests, live token accepted, nothing in storage — 1.4 s | run 48069067127 (`login.spec.ts:14`) |
 | 2026-12-08 | M3 striped-GTiff read, automated | Node (Vitest), now gated in CI | striped fixture decodes via the geolibre fallback, tiled still takes the COG reader, bbox window correct, over-budget image refused | `tests/raster-plain-geotiff.test.ts`; 113 unit tests, `npm test` added to `pages.yml` this round |
+| 2026-12-09 | **§2 budget**, author's machine — *reference-machine precondition not met* | i7-7700 (4c/8t), 32 GB, Chrome stable, `vp preview` of `vp build`; egress to `us-west-2` measured at 0.42–1.2 Mbps with 0.7–0.9 s TTFB (the gate assumes ≥ 50 Mbps, RTT ≤ 50 ms) | run→layer **6001 / 13130 / 20846 ms** across three runs — over. The split: band range reads 5138–20131 ms, **everything the page owns 715–863 ms** | `scripts/measure-budget.mjs`; raw egress check with `curl -r 0-262143` |
 | 2026-12-08 | M3 byte proxy, local | dev machine, `vp dev` | `/api/health` → `{"version":1}`; `/config.json` → 404 without the pointer and the pointer verbatim with it; `/api/fetch` relays CDSE's own 400 verbatim (real DNS + TLS, no credits); expose-headers present | §4 item 6, run by hand this round |
 | 2026-12-08 | M3 backend bundling, automated | GitHub Actions | Worker bundles at 7.09 KiB / 2.33 KiB gz; deploy + health steps skip cleanly without credentials | run 48080354238 (`backend`) |
 
 ### Still unproven — the honest list
 
-1. **§2, the 2 s budget on the reference machine.** Unmeasured. The 839 ms above is a CI runner
-   against `vp preview`, and §2 explicitly refuses CI as the gate. One manual star-chain run on the
-   reference machine closes it (`tests/star-chain.spec.ts` prints the number; §2 says how).
+1. **§2, the 2 s budget.** Measured once (2026-12-09, §5) and **it failed: 6–21 s**, on a machine
+   that satisfies the hardware half of the precondition and a network that does not — 0.42 Mbps and
+   0.8 s TTFB to `us-west-2`, where the gate assumes 50 Mbps and 50 ms RTT. What the number does
+   prove is the page's share: **715–863 ms** of the interval, i.e. the browser side fits in the
+   budget with room to spare. The gate itself stays open until the same script runs on a link that
+   meets the stated egress (a run from a fast network, or the same chain with the band windows
+   served from a local copy). `node scripts/measure-budget.mjs` is the instrument.
 2. **§4 items 1–4 — the whole openEO chain with a real token.** Blocked on a human with a CDSE
    account: device grant in a terminal, paste, submit, monitor, then read the result. Everything
    either side of the login is covered (striped decode, login guard, result-byte chain), but a job
