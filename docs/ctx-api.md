@@ -341,8 +341,13 @@ interface ProcessGraph {
 `connect`'s parameter is optional: with no argument it uses the token the login panel pasted, which is what
 keeps the credential out of the script's reach (§6's own rule — a required parameter would force the script to
 hold it). Passing a token overrides the session for that run, e.g. a throwaway one pasted into a script.
-`submit` posts `{ title, ...graph }`, reads the job id from `OpenEO-Identifier` (body `id`/`job_id` as the
-fallback), then starts it with `POST /jobs/{id}/results` — openEO creates and starts in two calls.
+`submit` posts `{ title, process: { process_graph } }` — the script's flat `process_graph` is nested on the
+wire, because CDSE 1.2 answers a flat body with `400 ProcessGraphMissing` — reads the job id from
+`OpenEO-Identifier` (body `id`/`job_id` as the fallback), then starts it with `POST /jobs/{id}/results` —
+openEO creates and starts in two calls. The backend base is `https://openeo.dataspace.copernicus.eu/openeo/1.2`
+(the bare host answers 404 without CORS, which a browser reports as `Failed to fetch`) and the token goes out
+as `Bearer oidc/CDSE/<token>` (a bare bearer is 403 on `/me`); both were pinned against live CDSE on
+2026-12-09 and are guarded by `tests/openeo.test.ts`.
 
 Runtime rules: the token is never written to `localStorage`/`IndexedDB`/the URL; `connect` rejects a token whose `exp`
 is in the past before making a request; a 401/403 mid-job raises `CtxError` with `code: "OPONEO_AUTH"` and the UI

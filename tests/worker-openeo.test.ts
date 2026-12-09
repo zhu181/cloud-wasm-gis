@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createWorkerBus } from "../src/worker/script-worker.ts";
 import type { FromWorker } from "../src/worker/protocol.ts";
+import { OPENEO_AUTH_PREFIX } from "../src/worker/runner/openeo.ts";
 
 const liveToken = (): string => {
   const encode = (value: unknown): string =>
@@ -59,7 +60,7 @@ describe("worker token plumbing", () => {
     if (terminal.type !== "result") return;
     const serialized = JSON.stringify(terminal);
     expect(serialized).not.toContain(token);
-    expect(seen).toEqual([`Bearer ${token}`]);
+    expect(seen).toEqual([`Bearer ${OPENEO_AUTH_PREFIX}${token}`]);
   });
 
   it("replaces the session token on openEOConnect", async () => {
@@ -82,7 +83,7 @@ describe("worker token plumbing", () => {
     bus.handle({ type: "run", runId: "r-2", code: `await ctx.openeo.connect();` });
 
     expect((await waitForResult(out)).type).toBe("result");
-    expect(seen).toEqual([`Bearer ${second}`]);
+    expect(seen).toEqual([`Bearer ${OPENEO_AUTH_PREFIX}${second}`]);
   });
 
   it("refuses a run before any token, with OPONEO_AUTH", async () => {

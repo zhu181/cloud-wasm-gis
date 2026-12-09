@@ -232,9 +232,28 @@ table. Automated gates point at the workflow run.
 | 2026-12-08 | M2 COG bytes → GPU, automated (§1) | same | `ctx.raster.load` on a live SCL asset → deck.gl layer row `data-kind="cog"` — 3.5 s | run 48064021835 (`cog-layer.spec.ts:20`); **one flake in eight runs** (first attempt timed out at 4 min, retry passed in 3.5 s) — run 48080354316 |
 | 2026-12-08 | **M3** login guard, automated (§1) | same | expired token refused from `exp` with zero requests, live token accepted, nothing in storage — 1.4 s | run 48069067127 (`login.spec.ts:14`) |
 | 2026-12-08 | M3 striped-GTiff read, automated | Node (Vitest), now gated in CI | striped fixture decodes via the geolibre fallback, tiled still takes the COG reader, bbox window correct, over-budget image refused | `tests/raster-plain-geotiff.test.ts`; 113 unit tests, `npm test` added to `pages.yml` this round |
+| 2026-12-09 | **§4 items 1–3 — the openEO chain, live** | author's machine, Chromium, dev server, real device-flow token for account `f342eadd…`, 8 h lifetime | job **`j-26120913000344c4b100851d3d7c3e84`**: device grant approved in a browser → token pasted → `load_collection("SENTINEL2_L2A")` → `ndvi` → `save_result("GTiff")` submitted, polled through queue → finished in **164 s**, `job.result()` read the presigned asset whole, `ctx.raster.window` decoded the striped GTiff and `ctx.map.addLayer` painted it. No console errors, no run error | `OPENEO_ACCESS_TOKEN=… npx vp exec playwright test tests/openeo-chain.spec.ts` (new spec, skipped without a token) |
 | 2026-12-09 | **§2 budget**, author's machine — *reference-machine precondition not met* | i7-7700 (4c/8t), 32 GB, Chrome stable, `vp preview` of `vp build`; egress to `us-west-2` measured at 0.42–1.2 Mbps with 0.7–0.9 s TTFB (the gate assumes ≥ 50 Mbps, RTT ≤ 50 ms) | run→layer **6001 / 13130 / 20846 ms** across three runs — over. The split: band range reads 5138–20131 ms, **everything the page owns 715–863 ms** | `scripts/measure-budget.mjs`; raw egress check with `curl -r 0-262143` |
 | 2026-12-08 | M3 byte proxy, local | dev machine, `vp dev` | `/api/health` → `{"version":1}`; `/config.json` → 404 without the pointer and the pointer verbatim with it; `/api/fetch` relays CDSE's own 400 verbatim (real DNS + TLS, no credits); expose-headers present | §4 item 6, run by hand this round |
 | 2026-12-08 | M3 backend bundling, automated | GitHub Actions | Worker bundles at 7.09 KiB / 2.33 KiB gz; deploy + health steps skip cleanly without credentials | run 48080354238 (`backend`) |
+
+### Defects the live run found
+
+The chain had never been run against CDSE, and three client-side defects proved it — each invisible
+to the unit suite, which stubs `fetch`:
+
+1. **Wrong base path.** The client called `https://openeo.dataspace.copernicus.eu`, but the API is
+   served under `/openeo/1.2`. The bare host answers `404` for `/collections`, and that 404 carries
+   no CORS header, so the browser reported it as `Failed to fetch` — a network error, not a 404.
+2. **Wrong `Authorization` header.** A bare `Bearer <token>` is `403` on `/me`; CDSE wants
+   `Bearer oidc/CDSE/<token>` (the runbook's own §3b). The code did not do what the runbook said.
+3. **Wrong job body.** `POST /jobs` takes `{ title, process: { process_graph } }`; the client posted
+   the graph flat and got `400 ProcessGraphMissing`.
+
+All three are fixed and pinned by `tests/openeo.test.ts` (the base path and the scheme are asserted
+as literals, so a future "tidy-up" cannot quietly reintroduce them), and `docs/ctx-api.md` §6 now
+records the wire shapes. `tests/openeo-chain.spec.ts` is the regression test that runs when a token
+is supplied.
 
 ### Still unproven — the honest list
 
@@ -245,10 +264,11 @@ table. Automated gates point at the workflow run.
    budget with room to spare. The gate itself stays open until the same script runs on a link that
    meets the stated egress (a run from a fast network, or the same chain with the band windows
    served from a local copy). `node scripts/measure-budget.mjs` is the instrument.
-2. **§4 items 1–4 — the whole openEO chain with a real token.** Blocked on a human with a CDSE
-   account: device grant in a terminal, paste, submit, monitor, then read the result. Everything
-   either side of the login is covered (striped decode, login guard, result-byte chain), but a job
-   that actually ran on CDSE has never been observed from this page.
+2. **§4 items 4 and 5's remaining half.** The token-storage half of item 4 is asserted hermetically
+   (`tests/login.spec.ts`), but a token *expiring mid-job* has never been seen live, and item 5's
+   "with a backend configured, the broker button appears and the paste box stays" has only been
+   exercised through `tests/backend-config.test.ts` — no browser has ever seen a configured backend,
+   because none is deployed.
 3. **§4 item 4's "backend configured but broken"** — the two-way rule is unit-tested
    (`tests/backend-config.test.ts`) but never seen in a browser, because no backend is deployed.
 4. **§3 item 4(c), "not a wasm module at all"** — the rejection path has no test. 4(a) trap and the

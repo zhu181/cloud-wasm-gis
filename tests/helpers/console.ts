@@ -23,6 +23,10 @@ export function collectErrors(page: Page): string[] {
     // the text, so check both before accepting an error.
     const where = message.location()?.url ?? "";
     if (BASEMAP_TILE.test(text) || BASEMAP_TILE.test(where)) return;
+    // `config.json` 404 is the documented "no backend configured" answer
+    // (ADR-0011): the browser logs every 404 fetch as a console error, but the
+    // specs that assert the absent-backend path expect exactly this one.
+    if (/\b404\b/.test(text) && /\/config\.json$/.test(where)) return;
     errors.push(text);
   });
   page.on("pageerror", (error) => errors.push(error.message));

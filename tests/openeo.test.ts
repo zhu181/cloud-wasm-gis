@@ -4,7 +4,11 @@
 // /jobs/{id}/results (legacy assets map and the canonical STAC item link).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { createOpenEoApi, OPENEO_BACKEND } from "../src/worker/runner/openeo.ts";
+import {
+  createOpenEoApi,
+  OPENEO_AUTH_PREFIX,
+  OPENEO_BACKEND,
+} from "../src/worker/runner/openeo.ts";
 
 interface Call {
   url: string;
@@ -33,6 +37,11 @@ const json = (body: unknown, init: ResponseInit = {}): Response =>
     ...init,
   });
 
+/** Route keys are written as if the backend were at "/", so the versioned
+ *  prefix CDSE serves under is stripped before matching. */
+const apiPath = (pathname: string): string =>
+  pathname.slice(new URL(OPENEO_BACKEND).pathname.replace(/\/$/, "").length) || "/";
+
 function api(tokenValue: string | null = null): ReturnType<typeof createOpenEoApi> {
   return createOpenEoApi({ getToken: () => tokenValue, checkCancel: () => {} });
 }
@@ -55,7 +64,7 @@ beforeEach(() => {
         headers,
         body: typeof init.body === "string" ? init.body : null,
       });
-      const key = `${init.method ?? "GET"} ${parsed.pathname}`;
+      const key = `${init.method ?? "GET"} ${apiPath(parsed.pathname)}`;
       const handler = routes[key];
       if (handler === undefined) throw new Error(`unrouted request: ${key}`);
       return handler();
@@ -77,13 +86,23 @@ describe("ctx.openeo", () => {
     expect(calls).toEqual([]);
   });
 
+  // Both values were wrong once, and unit tests could not tell: the suite
+  // stubbed fetch, so a bad base URL only 404'd on somebody's real token.
+  // Pinned against live CDSE on 2026-12-09 (`/openeo/1.2/me` returns 200 with
+  // `Bearer oidc/CDSE/<token>`; the bare host returns 404 without CORS, which
+  // a browser reports as `Failed to fetch`).
+  it("pins the CDSE base path and the OIDC session scheme", () => {
+    expect(OPENEO_BACKEND).toBe("https://openeo.dataspace.copernicus.eu/openeo/1.2");
+    expect(OPENEO_AUTH_PREFIX).toBe("oidc/CDSE/");
+  });
+
   it("connects with the session token, sends it only as a bearer header, and reports the user", async () => {
     const live = token(3600);
     routes["GET /me"] = () => json({ user_id: "f342eadd-1", name: "someone" });
     const result = await api(live).connect();
     expect(result).toEqual({ user: "f342eadd-1", backend: OPENEO_BACKEND });
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.headers.authorization).toBe(`Bearer ${live}`);
+    expect(calls[0]!.headers.authorization).toBe(`Bearer ${OPENEO_AUTH_PREFIX}${live}`);
     expect(calls[0]!.url).toBe(`${OPENEO_BACKEND}/me`);
     expect(calls[0]!.url).not.toContain(live); // never in a URL
   });
@@ -139,12 +158,13 @@ describe("ctx.openeo", () => {
     const create = calls.find((call) => call.method === "POST" && call.url.endsWith("/jobs"))!;
     const body = JSON.parse(create.body ?? "{}") as {
       title: string;
-      process_graph: Record<string, { process_id: string }>;
+      process: { process_graph: Record<string, { process_id: string }> };
     };
-    // Sent as given: the job document is the request body (no re-wrapping).
+    // The script's flat graph is nested under `process`: CDSE 1.2 answers a
+    // flat body with 400 ProcessGraphMissing.
     expect(body.title).toBe("mine");
-    expect(body.process_graph.ndvi1?.process_id).toBe("ndvi");
-    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
+    expect(body.process.process_graph.ndvi1?.process_id).toBe("ndvi");
+    expect(calls.map((call) => `${call.method} ${apiPath(new URL(call.url).pathname)}`)).toEqual([
       "GET /me",
       "POST /jobs",
       "POST /jobs/j-abc/results",

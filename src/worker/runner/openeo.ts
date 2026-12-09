@@ -12,8 +12,18 @@ import type { StacItem } from "../protocol.ts";
 import { CtxError, networkError, toCtxError } from "./errors.ts";
 import { normalizeStacItem } from "./stac.ts";
 
-/** Copernicus Data Space Ecosystem — the only backend M3 targets (ADR-0010). */
-export const OPENEO_BACKEND = "https://openeo.dataspace.copernicus.eu";
+/** Copernicus Data Space Ecosystem — the only backend M3 targets (ADR-0010).
+ *  The API is served under a versioned path: the bare host answers 404 for
+ *  `/collections`, and that 404 carries no CORS header, so a browser sees it as
+ *  `Failed to fetch` rather than as an error status. The version comes from
+ *  `/.well-known/openeo`; 1.2 is the current one. */
+export const OPENEO_BACKEND = "https://openeo.dataspace.copernicus.eu/openeo/1.2";
+
+/** CDSE wants the access token inside the openEO OIDC session scheme, not as a
+ *  bare bearer: `Bearer <token>` is 403 on `/me` with a perfectly valid token,
+ *  while `Bearer oidc/CDSE/<token>` is 200 (docs/openeo-device-login.md §3b,
+ *  verified against a live device-flow token). */
+export const OPENEO_AUTH_PREFIX = "oidc/CDSE/";
 
 /** openEO's five job states, plus the transient ones CDSE reports. */
 type WireStatus = string;
@@ -90,7 +100,7 @@ export function createOpenEoApi(rt: OpenEoRuntime): OpenEoApi {
     if (token === undefined || token === null || token === "") throw notConnected();
     const headers = new Headers(init.headers);
     headers.set("Accept", headers.get("Accept") ?? "application/json");
-    headers.set("Authorization", `Bearer ${token}`);
+    headers.set("Authorization", `Bearer ${OPENEO_AUTH_PREFIX}${token}`);
     let response: Response;
     try {
       response = await fetch(`${OPENEO_BACKEND}${path}`, { ...init, headers });
@@ -208,9 +218,14 @@ export function createOpenEoApi(rt: OpenEoRuntime): OpenEoApi {
       const response = await call("/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // The request body IS the job document (openEO 1.x): the script hands
-        // in `{ process_graph, title? }` and nothing is re-wrapped.
-        body: JSON.stringify({ title: `cloud-wasm-gis ${Date.now()}`, ...graph }),
+        // The script hands in `{ process_graph, title? }`; the wire wants the
+        // graph nested under `process`. Posting it flat is answered 400
+        // `ProcessGraphMissing` by CDSE 1.2 (verified 2026-12-09), so the
+        // wrapping is the bridge's job, not the script's.
+        body: JSON.stringify({
+          title: graph.title ?? `cloud-wasm-gis ${Date.now()}`,
+          process: { process_graph: graph.process_graph },
+        }),
       });
       // openEO answers with the id in a header; some deployments also in the body.
       const body = (await response.json().catch(() => ({}))) as { id?: unknown; job_id?: unknown };
