@@ -2,9 +2,10 @@
 
 Status: **spec, measured where it can be** (resolves #13). Single source for acceptance — the
 design doc's appendix checklist points here. §1's automated gates are green in CI and logged in
-§5; the manual gates (§2, §4) are listed there as *unproven* until a human runs them. Constrained by ADR-0008 (`vp` only), ADR-0009
+§5; §4's gates have been run by a human and logged, and §2's single number is *deferred* by decision
+(ADR-0012) with what it does measure recorded beside it. Constrained by ADR-0008 (`vp` only), ADR-0009
 (Pages, no COOP/COEP), ADR-0010 (pasted device-flow token), ADR-0011 (optional
-thin backend), and the pinned contracts in `docs/ctx-api.md` and
+thin backend), ADR-0012 (the 2 s budget is measured, not gated), and the pinned contracts in `docs/ctx-api.md` and
 `docs/worker-protocol.md`. Decisions quoted from closed issues #8, #10 and #11
 where they bind.
 
