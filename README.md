@@ -44,8 +44,8 @@ device-flow broker (`/api/device/*`, removes the terminal step). It is never req
 the page degrades to the paste box and the whole-file read path, and the smoke test asserts exactly
 that. Locally: drop an untracked `public/config.json` with
 `{"backendUrl": "http://localhost:5173"}` and run `vp dev`. To host: `npm run backend:dry-run`
-bundles it, `.github/workflows/backend.yml` deploys it once the Cloudflare secrets exist
-([`docs/thin-backend.md`](docs/thin-backend.md) §5).
+bundles it, and Cloudflare **Workers Builds** deploys it on push once the repo is connected
+([`docs/thin-backend.md`](docs/thin-backend.md) §5) — no API token in the repo.
 
 Layers come in two shapes: an image becomes a PNG painted as a MapLibre image source, and COG bytes
 go to a deck.gl `COGLayer`.

@@ -206,14 +206,32 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
   `npm run backend:dry-run` bundles it locally (7 KiB) and
   `npm run backend:deploy` ships it. Vercel Edge Functions remain the noted
   alternative (same `fetch(Request)` shape, adapter only).
-- **Deploy pipeline**: `.github/workflows/backend.yml` runs on any change to
-  `server/**` or `wrangler.toml`. It always bundles (so a Node import or a
-  stray `env` write fails without an account), and the two credential-gated
-  steps — `wrangler deploy`, then a `curl` of `/api/health` asserting
-  `{"version":1}` — skip cleanly when the secrets are absent. Human setup,
-  once: create the Worker under the Cloudflare account, add the repository
-  secrets `CLOUDFLARE_API_TOKEN` (Workers:Edit) and `CLOUDFLARE_ACCOUNT_ID`.
-  That step needs account access, so it is the one thing no agent can do.
+- **Workers Builds (the recommended CI/CD)**: connect the repository to the Worker once —
+  Workers → `cloud-wasm-gis-backend` → Settings → Build → Connect Git repository — and Cloudflare
+  builds and deploys on push, with no API token anywhere. The form takes exactly:
+
+  | field | value |
+  |---|---|
+  | build command | `npm ci` (the repo's `postinstall` vendors the two wasm binaries; local copy only) |
+  | deploy command | `npx wrangler deploy` |
+  | root directory | `/` |
+  | build watch paths — include | `server/*`, `wrangler.toml`, `package.json`, `package-lock.json` |
+  | production branch | `main` |
+  | preview builds | on (`npx wrangler preview`), which gives a preview URL and a PR comment per branch |
+
+  Environment: `NODE_VERSION=22` (the repo declares `engines.node >= 22`). Workers Builds runs
+  `build` then `deploy` only — it does not run the test suite, which stays GitHub Actions' job
+  (`pages.yml` runs `vp test` before the build, `backend.yml` bundles on every `server/**` change).
+  Keep it that way: the Playwright suite needs a browser, and a deploy that also has to pass it
+  would spend Cloudflare build minutes on tests that already gate the page.
+- **Deploy pipeline (the alternative)**: `.github/workflows/backend.yml` runs on any change to
+  `server/**` or `wrangler.toml`. It always bundles (so a Node import or a stray `env` write fails
+  without an account) and smokes the deployed `/api/health` when `BACKEND_URL` is set. Its deploy
+  step is now **opt-in behind the repository variable `DEPLOY_BACKEND_VIA_ACTIONS=true`**, so it
+  cannot race Workers Builds: with Builds connected, leave the variable unset and do not add
+  `CLOUDFLARE_API_TOKEN` at all. Choose this path only if the repository must stay deployable
+  without a git integration (it needs the secrets `CLOUDFLARE_API_TOKEN` with Workers:Edit and
+  `CLOUDFLARE_ACCOUNT_ID`, which is already set).
 - **Deployed instance (2026-12-09)**: `https://cloud-wasm-gis-backend.3092268416.workers.dev`,
   version `89e798cc-7478-4da5-a011-79bd37864410`, deployed by hand with `npx wrangler deploy` after
   `npx wrangler login` (OAuth, no API token). Health, CORS/preflight and allowlist behaviour were
