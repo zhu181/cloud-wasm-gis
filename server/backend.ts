@@ -23,7 +23,8 @@ const DEVICE_CLIENT_ID = "sh-b1c3a958-52d4-40fe-a333-153595d1c71e"; // openEO de
 const DEVICE_SCOPE = "openid email";
 
 // Host allowlist for the proxy: the S3 result-asset family and the CDSE API
-// host's result routes. Checked before any DNS work; everything else is 403.
+// host's result routes, and nothing else. Checked before any DNS work;
+// everything else is 403.
 // The openEO API host is deliberately out of the proxy's job: it is already
 // CORS-open, so the proxy is a byte pipe, not a URL hider.
 const ALLOWED_HOST_SUFFIX = ".dataspace.copernicus.eu";
