@@ -219,7 +219,13 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
   `npx wrangler login` (OAuth, no API token). Health, CORS/preflight and allowlist behaviour were
   curled through a local egress proxy — `*.workers.dev` is not reachable directly from the author's
   network, which is a network fact, not a Worker one. To let CI redeploy it, add the two secrets
-  below; the deploy step already exists and skips while they are absent.
+  below; the deploy step already exists and skips while they are absent
+  (only `CLOUDFLARE_API_TOKEN` is still missing — the account id is set).
+  **The page uses it**: repository variable `BACKEND_URL` points at that URL, so
+  the Pages build writes `dist/config.json` and the live site at
+  `https://zhu181.github.io/cloud-wasm-gis/` renders the broker button next to
+  the paste box (verified against the deployed pair, not a stub). Unsetting the
+  variable restores the tested no-backend default on the next build.
 - **Configuring the page**: hosting a backend means putting a `config.json`
   with `{"backendUrl": "https://<host>"}` into the Pages artifact. This repo
   injects it at build time from the repository **variable** `BACKEND_URL`
