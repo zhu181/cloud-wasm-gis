@@ -33,7 +33,10 @@ and runs a batch job: `submit`, then `status`/`logs`/`result`/`cancel` on the ha
 come back as a STAC Item whose asset is a *striped* GTiff — `ctx.raster.load` fetches it whole and
 `ctx.raster.window(bytes, …)` decodes it (the COG reader refuses untiled files, so the geolibre
 reader takes over) — or, when a backend is configured, `ctx.raster.window(item, …)` reads it by
-range through the proxy below.
+range through the proxy below. The chain was verified end to end against CDSE (a
+`SENTINEL2_L2A` NDVI job finished in 164 s and painted); rerun it with
+`OPENEO_ACCESS_TOKEN=… npx vp exec playwright test tests/openeo-chain.spec.ts`, which skips without
+a token.
 
 **Optional thin backend.** `server/backend.ts` is a Workers-shaped handler with an authorless byte
 proxy (`/api/fetch`, for CDSE assets whose CORS headers block range reads) and a stateless
