@@ -214,6 +214,12 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
   once: create the Worker under the Cloudflare account, add the repository
   secrets `CLOUDFLARE_API_TOKEN` (Workers:Edit) and `CLOUDFLARE_ACCOUNT_ID`.
   That step needs account access, so it is the one thing no agent can do.
+- **Deployed instance (2026-12-09)**: `https://cloud-wasm-gis-backend.3092268416.workers.dev`,
+  version `89e798cc-7478-4da5-a011-79bd37864410`, deployed by hand with `npx wrangler deploy` after
+  `npx wrangler login` (OAuth, no API token). Health, CORS/preflight and allowlist behaviour were
+  curled through a local egress proxy — `*.workers.dev` is not reachable directly from the author's
+  network, which is a network fact, not a Worker one. To let CI redeploy it, add the two secrets
+  below; the deploy step already exists and skips while they are absent.
 - **Configuring the page**: hosting a backend means putting a `config.json`
   with `{"backendUrl": "https://<host>"}` into the Pages artifact. This repo
   injects it at build time from the repository **variable** `BACKEND_URL`

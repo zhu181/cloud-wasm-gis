@@ -9,6 +9,11 @@ const BASE_PATH = "/cloud-wasm-gis/";
 const PORT = process.env.CI ? 4173 : 5173;
 const APP_URL = `http://localhost:${PORT}${BASE_PATH}`;
 
+// Optional egress proxy (HTTPS_PROXY=http://127.0.0.1:40000), for machines
+// whose direct route to S3 is throttled. Localhost stays direct so the
+// webServer and the page URL are unaffected.
+const PROXY = process.env.HTTPS_PROXY ?? process.env.https_proxy ?? "";
+
 export default defineConfig({
   testDir: "tests",
   testMatch: "*.spec.ts",
@@ -19,6 +24,7 @@ export default defineConfig({
   use: {
     baseURL: APP_URL,
     trace: "on-first-retry",
+    ...(PROXY === "" ? {} : { proxy: { server: PROXY, bypass: "localhost,127.0.0.1" } }),
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {

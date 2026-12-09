@@ -13,13 +13,19 @@
  *   node scripts/measure-budget.mjs              # in another
  *
  * APP_URL overrides the default (http://localhost:4173/cloud-wasm-gis/).
+ * HTTPS_PROXY (e.g. http://127.0.0.1:40000) sends the browser's traffic through
+ * a proxy — useful where the direct route to S3 is throttled, and recorded in
+ * the output so a proxied number is never mistaken for a bare-metal one.
  */
 import { chromium } from "@playwright/test";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:4173/cloud-wasm-gis/";
 const BUDGET_MS = 2000;
 
-const browser = await chromium.launch();
+const PROXY = process.env.HTTPS_PROXY ?? process.env.https_proxy ?? "";
+const browser = await chromium.launch(
+  PROXY === "" ? {} : { proxy: { server: PROXY, bypass: "localhost,127.0.0.1" } },
+);
 const context = await browser.newContext();
 const page = await context.newPage();
 

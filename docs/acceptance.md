@@ -232,6 +232,9 @@ table. Automated gates point at the workflow run.
 | 2026-12-08 | M2 COG bytes → GPU, automated (§1) | same | `ctx.raster.load` on a live SCL asset → deck.gl layer row `data-kind="cog"` — 3.5 s | run 48064021835 (`cog-layer.spec.ts:20`); **one flake in eight runs** (first attempt timed out at 4 min, retry passed in 3.5 s) — run 48080354316 |
 | 2026-12-08 | **M3** login guard, automated (§1) | same | expired token refused from `exp` with zero requests, live token accepted, nothing in storage — 1.4 s | run 48069067127 (`login.spec.ts:14`) |
 | 2026-12-08 | M3 striped-GTiff read, automated | Node (Vitest), now gated in CI | striped fixture decodes via the geolibre fallback, tiled still takes the COG reader, bbox window correct, over-budget image refused | `tests/raster-plain-geotiff.test.ts`; 113 unit tests, `npm test` added to `pages.yml` this round |
+| 2026-12-09 | **§4 item 6 and §5's deployed-Worker row — the thin backend, live** | Cloudflare Workers, `npx wrangler deploy` from this tree (version `89e798cc-7478-4da5-a011-79bd37864410`, 7.09 KiB / 2.33 KiB gzip) | `GET /api/health` → `200 {"version":1}`; preflight for `/api/fetch` from `Origin: https://zhu181.github.io` → `204` echoing exactly that origin, `Allow-Methods: GET, POST, OPTIONS`, `Allow-Headers: Content-Type, Range`; `/api/fetch?url=<CDSE collections>` → `200` with `Access-Control-Expose-Headers: content-range, content-length, accept-ranges, etag, last-modified`; a non-allowlisted host → `403 {"error":"host not allowlisted…"}` as designed | curl through a local egress proxy (workers.dev is unreachable directly from the author's network — a `502`/connect timeout, not a backend fault) |
+| 2026-12-09 | **§4 item 5's configured-backend half, live** | same machine, Chromium, dev server, `public/config.json` point- ing at the deployed Worker | the page fetched `config.json`, probed `/api/health` (`200`) and rendered **both** the "Log in with Copernicus" button and the "Paste a token instead" box, with no console error — the first time a browser has seen a configured backend | `npx vp exec playwright test` on a scratch spec; the hermetic version is now `tests/smoke.spec.ts`'s "with a backend configured…" |
+| 2026-12-09 | **§2 budget, via an egress proxy** | same machine, proxy on `127.0.0.1:40000` (direct S3 is throttled to 0.42 Mbps here) | run→layer **3925 / 3949 / 4426 / 4956 ms**; band reads 1.01 MiB from 3.0–3.8 s, **page's own share 573–1380 ms**; effective 2.25–2.77 Mbps. Better than direct (6001–20846 ms) but still far below the ≥ 50 Mbps the budget assumes, so **the gate stays open** and the page's share is what this run says it is | `HTTPS_PROXY=http://127.0.0.1:40000 npm run budget` (both the config and the script honour `HTTPS_PROXY`) |
 | 2026-12-09 | **§4 items 1–3 — the openEO chain, live** | author's machine, Chromium, dev server, real device-flow token for account `f342eadd…`, 8 h lifetime | job **`j-26120913000344c4b100851d3d7c3e84`**: device grant approved in a browser → token pasted → `load_collection("SENTINEL2_L2A")` → `ndvi` → `save_result("GTiff")` submitted, polled through queue → finished in **164 s**, `job.result()` read the presigned asset whole, `ctx.raster.window` decoded the striped GTiff and `ctx.map.addLayer` painted it. No console errors, no run error | `OPENEO_ACCESS_TOKEN=… npx vp exec playwright test tests/openeo-chain.spec.ts` (new spec, skipped without a token) |
 | 2026-12-09 | **§2 budget**, author's machine — *reference-machine precondition not met* | i7-7700 (4c/8t), 32 GB, Chrome stable, `vp preview` of `vp build`; egress to `us-west-2` measured at 0.42–1.2 Mbps with 0.7–0.9 s TTFB (the gate assumes ≥ 50 Mbps, RTT ≤ 50 ms) | run→layer **6001 / 13130 / 20846 ms** across three runs — over. The split: band range reads 5138–20131 ms, **everything the page owns 715–863 ms** | `scripts/measure-budget.mjs`; raw egress check with `curl -r 0-262143` |
 | 2026-12-08 | M3 byte proxy, local | dev machine, `vp dev` | `/api/health` → `{"version":1}`; `/config.json` → 404 without the pointer and the pointer verbatim with it; `/api/fetch` relays CDSE's own 400 verbatim (real DNS + TLS, no credits); expose-headers present | §4 item 6, run by hand this round |
@@ -255,6 +258,15 @@ as literals, so a future "tidy-up" cannot quietly reintroduce them), and `docs/c
 records the wire shapes. `tests/openeo-chain.spec.ts` is the regression test that runs when a token
 is supplied.
 
+### A test that was lying
+
+`tests/smoke.spec.ts`'s "with no backend configured, only the paste box is offered" asserted the
+broker button was absent *immediately* after load. With an untracked `public/config.json` present it
+still passed — because discovery had not finished, not because there was no backend (the same page,
+given 12 s, rendered the button). The 404 is now stubbed with `page.route`, so the test states its
+own precondition instead of borrowing it from the filesystem, and the positive case is a second
+test that stubs a backend and asserts both controls.
+
 ### Still unproven — the honest list
 
 1. **§2, the 2 s budget.** Measured once (2026-12-09, §5) and **it failed: 6–21 s**, on a machine
@@ -264,11 +276,13 @@ is supplied.
    budget with room to spare. The gate itself stays open until the same script runs on a link that
    meets the stated egress (a run from a fast network, or the same chain with the band windows
    served from a local copy). `node scripts/measure-budget.mjs` is the instrument.
-2. **§4 items 4 and 5's remaining half.** The token-storage half of item 4 is asserted hermetically
-   (`tests/login.spec.ts`), but a token *expiring mid-job* has never been seen live, and item 5's
-   "with a backend configured, the broker button appears and the paste box stays" has only been
-   exercised through `tests/backend-config.test.ts` — no browser has ever seen a configured backend,
-   because none is deployed.
+2. **§4 item 4's live half, and the CI path to the deployed backend.** The token-storage half is
+   asserted hermetically (`tests/login.spec.ts`), but a token *expiring mid-job* has never been seen
+   live. And while the Worker is deployed by hand, `.github/workflows/backend.yml` still skips its
+   deploy step: `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` are not repository secrets, so a
+   change to `server/**` is bundled but not shipped. The deployed URL is also not yet in the page
+   artifact — repository variable `BACKEND_URL` is unset, so the public site still ships the tested
+   no-backend default.
 3. **§4 item 4's "backend configured but broken"** — the two-way rule is unit-tested
    (`tests/backend-config.test.ts`) but never seen in a browser, because no backend is deployed.
 4. **§3 item 4(c), "not a wasm module at all"** — the rejection path has no test. 4(a) trap and the
