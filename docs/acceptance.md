@@ -95,6 +95,11 @@ developer desktop/laptop — 4+ cores, ≥ 16 GB RAM — running current stable
 Chromium, on broadband of **≥ 50 Mbps down with RTT ≤ 50 ms** to
 `e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com`.
 
+**Status (2026-12-09): measured, not gated — see [ADR-0012](adr/0012-budget-is-measured-not-gated.md).**
+The best egress available to this project is 2.77 Mbps (18× short of the precondition), so the
+number cannot be produced here; what the evidence log records instead is the page's own share
+(573–1380 ms) and the transfer time tagged with its route.
+
 **It is not measured in CI.** The spike proved why: S3 COG fetches are
 TTFB-dominated and vary from 5 s to 98 s depending on egress
 (`research/cog-bytes-to-layer.md` cost table); a GitHub `ubuntu-latest`
@@ -238,7 +243,7 @@ table. Automated gates point at the workflow run.
 | 2026-12-09 | **The deployed pair, live** | `https://zhu181.github.io/cloud-wasm-gis/` (Pages build 48320509896) against the deployed Worker | the page fetched its own `config.json` (`{"backendUrl":"https://cloud-wasm-gis-backend.3092268416.workers.dev"}`, `200`), probed `/api/health` and rendered the broker button with the paste box intact — the shippable artifact, not a dev server | Playwright against the public URL through an egress proxy |
 | 2026-12-09 | **§2 budget, via an egress proxy** | same machine, proxy on `127.0.0.1:40000` (direct S3 is throttled to 0.42 Mbps here) | run→layer **3925 / 3949 / 4426 / 4956 ms**; band reads 1.01 MiB from 3.0–3.8 s, **page's own share 573–1380 ms**; effective 2.25–2.77 Mbps. Better than direct (6001–20846 ms) but still far below the ≥ 50 Mbps the budget assumes, so **the gate stays open** and the page's share is what this run says it is | `HTTPS_PROXY=http://127.0.0.1:40000 npm run budget` (both the config and the script honour `HTTPS_PROXY`) |
 | 2026-12-09 | **§4 items 1–3 — the openEO chain, live** | author's machine, Chromium, dev server, real device-flow token for account `f342eadd…`, 8 h lifetime | job **`j-26120913000344c4b100851d3d7c3e84`**: device grant approved in a browser → token pasted → `load_collection("SENTINEL2_L2A")` → `ndvi` → `save_result("GTiff")` submitted, polled through queue → finished in **164 s**, `job.result()` read the presigned asset whole, `ctx.raster.window` decoded the striped GTiff and `ctx.map.addLayer` painted it. No console errors, no run error | `OPENEO_ACCESS_TOKEN=… npx vp exec playwright test tests/openeo-chain.spec.ts` (new spec, skipped without a token) |
-| 2026-12-09 | **§2 budget**, author's machine — *reference-machine precondition not met* | i7-7700 (4c/8t), 32 GB, Chrome stable, `vp preview` of `vp build`; egress to `us-west-2` measured at 0.42–1.2 Mbps with 0.7–0.9 s TTFB (the gate assumes ≥ 50 Mbps, RTT ≤ 50 ms) | run→layer **6001 / 13130 / 20846 ms** across three runs — over. The split: band range reads 5138–20131 ms, **everything the page owns 715–863 ms** | `scripts/measure-budget.mjs`; raw egress check with `curl -r 0-262143` |
+| 2026-12-09 | **§2 budget**, author's machine — *deferred, ADR-0012* | i7-7700 (4c/8t), 32 GB, Chrome stable, `vp preview` of `vp build`; egress to `us-west-2` measured at 0.42–1.2 Mbps with 0.7–0.9 s TTFB (the gate assumes ≥ 50 Mbps, RTT ≤ 50 ms) | run→layer **6001 / 13130 / 20846 ms** across three runs — over. The split: band range reads 5138–20131 ms, **everything the page owns 715–863 ms** | `scripts/measure-budget.mjs`; raw egress check with `curl -r 0-262143` |
 | 2026-12-08 | M3 byte proxy, local | dev machine, `vp dev` | `/api/health` → `{"version":1}`; `/config.json` → 404 without the pointer and the pointer verbatim with it; `/api/fetch` relays CDSE's own 400 verbatim (real DNS + TLS, no credits); expose-headers present | §4 item 6, run by hand this round |
 | 2026-12-08 | M3 backend bundling, automated | GitHub Actions | Worker bundles at 7.09 KiB / 2.33 KiB gz; deploy + health steps skip cleanly without credentials | run 48080354238 (`backend`) |
 
@@ -269,21 +274,29 @@ given 12 s, rendered the button). The 404 is now stubbed with `page.route`, so t
 own precondition instead of borrowing it from the filesystem, and the positive case is a second
 test that stubs a backend and asserts both controls.
 
-### Still unproven — the honest list
+### Deferred, with decisions on the record
 
-1. **§2, the 2 s budget.** Measured once (2026-12-09, §5) and **it failed: 6–21 s**, on a machine
-   that satisfies the hardware half of the precondition and a network that does not — 0.42 Mbps and
-   0.8 s TTFB to `us-west-2`, where the gate assumes 50 Mbps and 50 ms RTT. What the number does
-   prove is the page's share: **715–863 ms** of the interval, i.e. the browser side fits in the
-   budget with room to spare. The gate itself stays open until the same script runs on a link that
-   meets the stated egress (a run from a fast network, or the same chain with the band windows
-   served from a local copy). `node scripts/measure-budget.mjs` is the instrument.
-2. **§4 item 4's live half.** The token-storage half is asserted hermetically
+These are not "still unproven" — each has a written decision, and re-opening one is a deliberate act.
+
+1. **§2, the 2 s budget number.** Measured five times on every route the maintainer's machine has
+   (direct, egress proxies on `:40000` and `:7890`); the best is 3925 ms with a 1.01 MiB transfer at
+   2.77 Mbps, against a gate that assumes ≥ 50 Mbps. No better route exists — the maintainer says so
+   plainly, and the numbers agree (best route is 18× short). **ADR-0012** records the decision: the
+   criterion stays, the gate is deferred indefinitely, and what is tracked instead is the **page's own
+   share — 573–1380 ms across five runs**, which is inside the budget. The instrument is
+   `node scripts/measure-budget.mjs`; the day a 50 Mbps path exists, one run settles it.
+2. **The four Dependabot findings** (2 high, 2 moderate). Deferred by decision on 2026-12-09 in
+   favour of closing the evidence log; nothing in the bundle is user-facing input, and the page has
+   no auth surface of its own (the token lives in memory and is never persisted).
+
+### Unproven — the honest list
+
+1. **§4 item 4's live half.** The token-storage half is asserted hermetically
    (`tests/login.spec.ts`), but a token *expiring mid-job* has never been seen live — the only
    unproven clause left in the whole checklist.
-3. **§4 item 4's "backend configured but broken"** — the two-way rule is unit-tested
-   (`tests/backend-config.test.ts`) but never seen in a browser, because no backend is deployed.
-4. **§3 item 4(c), "not a wasm module at all"** — the rejection path has no test. 4(a) trap and the
+2. **"Backend configured but broken"** — the two-way rule (broken backend ⇒ paste box still works,
+   one warn) is unit-tested (`tests/backend-config.test.ts`) and the healthy path now runs against
+   the deployed Worker, but a *deliberately broken* backend has never been seen in a browser. The
+   deployed page makes this cheap to try: point it at a host that 500s.
+3. **§3 item 4(c), "not a wasm module at all"** — the rejection path has no test. 4(a) trap and the
    budget path are covered (`tests/plugin.test.ts`, `tests/client.test.ts`).
-5. **The deployed backend** — `backend.yml` has never run with credentials; the `403`/`206` relay
-   has only been seen against a local middleware.

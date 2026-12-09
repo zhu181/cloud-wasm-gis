@@ -16,7 +16,8 @@ optional backend, which is deployable but not deployed.
 the STAC results, press Run. The sample script searches Earth Search, reads a 512 px window of the
 red and nir COG bands with HTTP range requests, computes NDVI in the worker and paints the result
 as a PNG layer. `tests/star-chain.spec.ts` is the same chain under Playwright; it prints the
-run→layer duration on every run (budget: 2 s, §2 of the acceptance doc).
+run→layer duration on every run (budget: 2 s, §2 of the acceptance doc — measured, not gated, while
+the only available link is 18× short of the reference network: [ADR-0012](docs/adr/0012-budget-is-measured-not-gated.md)).
 
 **M2 — two local wasm surfaces.** `ctx.run` exposes the five curated geolibre-wasm tools
 (`listTools`, `tool`, `rasterCalculator`), loaded lazily so the first page view pays nothing.
