@@ -118,6 +118,14 @@ describe("plugin host — real wasm (§5 contract details)", () => {
     expect(result.files.size).toBe(0);
   });
 
+  it("refuses bytes that are not a wasm module — instantiation throws, nothing runs", async () => {
+    // §5's one throw: the file is not wasm at all, so no _start exists to trap
+    // in. The runner lets it out; the API layer is what names it (next suite).
+    const notWasm = new TextEncoder().encode("<html>404: this is not a plugin</html>").buffer;
+
+    await expect(runPlugin(notWasm, { tool: "t" })).rejects.toThrow(/expected magic word/i);
+  });
+
   it("rejects an input name that is a path, not a file name", async () => {
     await expect(
       runPlugin(EMPTY_MODULE, { tool: "t", input: { "../escape.bin": new ArrayBuffer(1) } }),
@@ -183,6 +191,25 @@ describe("ctx.plugin.run — API rules", () => {
     const result = await api.run(EMPTY_MODULE, { tool: "t" });
 
     expect(result).toMatchObject({ code: -1, trap: "unreachable" });
+  });
+
+  it("names a file that is not a wasm module PLUGIN_TRAP, with no result and no console noise", async () => {
+    // The real host, not a seam: the bytes go through WebAssembly.instantiate.
+    const rt = runtime();
+    const posted: FromWorker[] = [];
+    rt.post = (msg) => posted.push(msg);
+    const api = createPluginApi(rt);
+    const notWasm = new TextEncoder().encode("PK\u0003\u0004 a zip, perhaps").buffer;
+
+    await expect(api.run(notWasm, { tool: "t" })).rejects.toMatchObject({
+      code: "PLUGIN_TRAP",
+      message: expect.stringContaining("could not be instantiated"),
+      hint: expect.stringContaining("wasm32-wasip1"),
+    });
+    // pluginStarted precedes the throw by design (the main thread arms its
+    // watchdog before a blocking call), so the signal is there; the console is not.
+    expect(posted).toEqual([{ type: "pluginStarted", runId: "run-1", tool: "t" }]);
+    expect(rt.stdout).toEqual([]);
   });
 
   it("checks cancellation before instantiating anything", async () => {

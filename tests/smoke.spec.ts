@@ -53,3 +53,31 @@ test("with a backend configured, the broker appears and the paste box stays", as
   await expect(page.getByText("Paste a token instead")).toBeVisible();
   expect(consoleErrors).toEqual([]);
 });
+
+test("a configured backend that is broken keeps the paste box, warns once, offers no broker", async ({
+  page,
+}) => {
+  const warns: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "warning") warns.push(msg.text());
+  });
+  const consoleErrors = collectErrors(page);
+  await page.route("**/config.json", (route) =>
+    route.fulfill({ status: 200, json: { backendUrl: "http://backend.test" } }),
+  );
+  await page.route("http://backend.test/api/health", (route) =>
+    route.fulfill({ status: 500, body: "boom" }),
+  );
+
+  await page.goto("/");
+
+  await expect(page.getByText("Paste a token instead")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Log in with Copernicus" })).toHaveCount(0);
+  await expect.poll(() => warns.filter((w) => w.includes("[thin-backend]")).length).toBe(1);
+  expect(warns.find((w) => w.includes("[thin-backend]"))).toContain("health probe returned 500");
+  // The browser logs the 500 itself and the page cannot suppress that; what it
+  // must not do is log anything of its own.
+  expect(
+    consoleErrors.every((line) => line.includes("Failed to load resource") && line.includes("500")),
+  ).toBe(true);
+});
