@@ -37,9 +37,39 @@ Why this is acceptable where a client secret is not: a device-flow access token 
 - **Other openEO backends**: unreachable or redirect-only from here (`openeo.vito.be` 301, `openeo.eurac.edu` 302, `openeo.eodc.eu` and `openeo.cloud` connect timeout, `openeo.creo.vito.be` NXDOMAIN), and they all want the same redirect-capable client.
 - **`items11/{user_base64}/{secure_key}` for result bytes**: resolved by #14 (2026-12-08) — the route serves STAC Items, not bytes; plain whole-file GETs of presigned result assets are CORS-readable, and windowed reads go through the optional proxy (see `research/cdse-result-bytes.md`).
 
+**Addendum, 2026-12-10: the password grant is available, and still not used**
+
+Asked directly whether username/password could replace the device flow, the token endpoint was probed again.
+It is not unavailable — it is deliberately declined:
+
+| probe (against `…/realms/CDSE/protocol/openid-connect/token`) | result |
+|---|---|
+| `grant_type=password`, client `sh-b1c3a958-…` (the device flow's client) | `400 unauthorized_client` — *"Client not allowed for direct access grants"* |
+| `grant_type=password`, client `cdse-public` | `400 invalid_grant` — *"Invalid user credentials"*, i.e. credential checking is reached |
+| CORS preflight from `https://zhu181.github.io` | `200`, origin echoed, `access-control-allow-credentials: true` |
+
+So the flow exists on a *different* client, and the page could perform it with no backend at all. Three reasons it
+stays out:
+
+1. **It replaces a scoped, revocable, 8-hour credential with the account password.** The page holds the token in
+   memory by design; putting a password there makes every dependency (Monaco, MapLibre, the geolibre wasm)
+   a path to it, and the whole "no backend, no key" posture exists to avoid exactly that class of secret.
+2. **It cannot serve accounts with MFA.** ROPC has no second factor; the device flow's approval happens inside a
+   real browser session, so MFA works there.
+3. **It is on its way out.** OAuth 2.1 removed the password grant and Keycloak deprecates it — a login wired to it
+   can be switched off server-side with no change on our side.
+
+The friction argument is also weaker than it looks: one broker click plus one approval tab costs about what a
+password-manager autofill costs, and is one interaction *fewer* for anyone who types. If the session length is the
+real complaint, the response already carries a `refresh_token` — refreshing in memory is the lever, and it needs no
+password. A password grant done server-side (the thin backend posting it to CDSE, exchanging and discarding it) is a
+tool for scripts, not a login, and would be a new ADR.
+
 **Consequences**
 
 - `ctx.openeo.connect(token)` is token-in, not OAuth-in; that is a `ctx` surface change (issue #8 owns the wording).
 - The zero-step promise is amended: "no backend, no key" holds; "no manual step" does not, for M3 only.
 - The login runbook is user-facing documentation, not app code: the app shows a paste box and an error if the token expiry is in the past.
 - Reviving browser OAuth is a new ADR, and only if CDSE exposes redirect-URI registration or opens dynamic registration.
+- A `password`-grant login was measured and declined on 2026-12-10 (addendum above); re-open the question only for a
+  script/tooling need, and then server-side.

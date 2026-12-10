@@ -85,7 +85,12 @@ Worker module unchanged. A Vercel Edge Function works too (the same default
 choice is a hosting-day decision, deferred in #16.
 
 Two endpoints, both credential-free (the client id is the openEO default
-public client, public by definition):
+public client, public by definition). A third was considered and rejected on
+2026-12-10: a `POST /api/password-token` that would exchange a CDSE username/password for an access
+token (`grant_type=password` works on `cdse-public`, and the endpoint is CORS-open, so it would
+work — see ADR-0010's addendum). It is not built because the broker would then be a password
+relay: a compromised Worker becomes a credential harvester, and the device flow already removes the
+terminal step without ever seeing a password:
 
 - `POST /api/device/start` (no body) → the broker generates the PKCE
   `code_verifier` / `code_challenge` (`S256` — mandatory on CDSE; the endpoint

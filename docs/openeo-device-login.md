@@ -73,6 +73,13 @@ up front; a token that expires mid-job surfaces as an `OPONEO_AUTH` error and th
 prompts for a fresh paste — in-flight jobs are not retried silently, because the token
 belongs to your account and a silent retry would spend your credits without your say-so.
 
+## Why not username and password?
+
+CDSE's Keycloak does accept a password grant, but only on the `cdse-public` client — not on the
+`sh-b1c3a958-…` client this runbook uses (`400 unauthorized_client`, measured 2026-12-10) — and the page must
+not hold your account password: that is the whole point of pasting a scoped, revocable, 8-hour token instead
+(ADR-0010's addendum has the table and the reasoning). Accounts with MFA cannot use it at all.
+
 ## Rules the implementation must keep
 
 - The token lives in a JS variable (memory). Never `localStorage`, `sessionStorage`,
