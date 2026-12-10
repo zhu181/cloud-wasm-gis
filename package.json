@@ -14,6 +14,7 @@
     "pretest": "node scripts/vendor-wasm.mjs",
     "test:e2e": "vp exec playwright test",
     "budget": "node scripts/measure-budget.mjs",
+    "token": "node scripts/openeo-token.mjs",
     "backend:dry-run": "wrangler deploy --dry-run",
     "backend:deploy": "wrangler deploy",
     "vendor:wasm": "node scripts/vendor-wasm.mjs",

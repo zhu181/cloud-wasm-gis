@@ -34,7 +34,8 @@ the map. COG bytes — from `ctx.raster.load(...).data` or a plugin output file 
 deck.gl's `COGLayer`, which tiles them from the file's own georeferencing.
 
 **M3 — openEO on CDSE.** There is no browser-only OAuth on CDSE (ADR-0010), so the page logs in by
-pasting a token obtained from a terminal device-code grant
+pasting a token obtained from a terminal device-code grant — one command,
+`node scripts/openeo-token.mjs`, which prints the approval URL, waits, and prints the token
 ([`docs/openeo-device-login.md`](docs/openeo-device-login.md)). `ctx.openeo` then lists collections
 and runs a batch job: `submit`, then `status`/`logs`/`result`/`cancel` on the handle. Result rasters
 come back as a STAC Item whose asset is a *striped* GTiff — `ctx.raster.load` fetches it whole and
@@ -42,8 +43,8 @@ come back as a STAC Item whose asset is a *striped* GTiff — `ctx.raster.load` 
 reader takes over) — or, when a backend is configured, `ctx.raster.window(item, …)` reads it by
 range through the proxy below. The chain was verified end to end against CDSE (a
 `SENTINEL2_L2A` NDVI job finished in 164 s and painted); rerun it with
-`OPENEO_ACCESS_TOKEN=… npx vp exec playwright test tests/openeo-chain.spec.ts`, which skips without
-a token.
+`OPENEO_ACCESS_TOKEN=$(node scripts/openeo-token.mjs --quiet) npx vp exec playwright test
+tests/openeo-chain.spec.ts`. The spec skips without a token.
 
 A submitted job's id outlives the tab ([ADR-0015](docs/adr/0015-job-ids-outlive-the-tab.md)): the
 Jobs panel lists what this browser submitted, and **Load script** writes a resume script —
