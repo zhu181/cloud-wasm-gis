@@ -10,6 +10,7 @@
     "prebuild": "node scripts/vendor-wasm.mjs",
     "preview": "vp preview",
     "check": "vp check",
+    "audit": "npm audit --audit-level=high --omit=dev --registry=https://registry.npmjs.org",
     "test": "vp test run",
     "pretest": "node scripts/vendor-wasm.mjs",
     "test:e2e": "vp exec playwright test",
@@ -48,6 +49,9 @@
     "wrangler": "^4.171.1"
   },
   "overrides": {
+    "dompurify": "^3.5.1",
+    "fflate": "^0.8.4",
+    "image-size": "^2.3.0",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0"
   },
   "engines": {

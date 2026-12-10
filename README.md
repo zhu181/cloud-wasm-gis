@@ -76,8 +76,14 @@ vp check              # format + lint + types — the single gate
 vp check --fix        # same, writing fixes
 vp test               # Vitest (unit: worker runner, protocol, client)
 npm run test:e2e      # Playwright (smoke, star chain, kernel, plugin, COG layer, login)
+npm run audit         # shipping deps only; the transitive pins are ADR-0016
 npm run budget        # the §2 gate: run→layer, split into network vs the page's own work
 ```
+
+`package.json` carries `overrides` for `vite` (the vite-plus toolchain) and for three
+transitive security fixes Dependabot could not PR — `dompurify`, `fflate`, `image-size`.
+[ADR-0016](docs/adr/0016-transitive-security-fixes-are-pinned-with-overrides.md) says
+why, and which one breaks an unused Node CLI.
 
 The site is served from `https://zhu181.github.io/cloud-wasm-gis/`, so `base` is
 `/cloud-wasm-gis/`. Markdown is exempt from the formatter (`.prettierignore`) — prose is

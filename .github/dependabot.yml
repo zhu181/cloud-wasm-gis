@@ -1,0 +1,56 @@
+# Dependency updates are grouped, weekly, and hold the pinned GIS stack
+# (ADR-0016). Without this file Dependabot ran on defaults: one PR per advisory,
+# at its own schedule, with no way to say which majors must not move.
+
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "deps"
+    groups:
+      # Security fixes ship alone: they are the ones that must not wait behind
+      # a routine bump (and the lockfile pins most of them via overrides —
+      # ADR-0016).
+      security:
+        applies-to: security-updates
+        update-types: ["patch", "minor", "major"]
+      # Routine churn: one PR a week instead of a dozen.
+      routine:
+        applies-to: version-updates
+        update-types: ["patch", "minor"]
+    ignore:
+      # The geospatial stack is pinned by hand: deck.gl/loaders.gl resolve
+      # dozens of transitive packages (image-size, fflate, ktx-parse, …), and a
+      # major there is a rendering change that needs a human and the
+      # cog-layer/plain-GeoTIFF specs, not a Dependabot PR.
+      - dependency-name: "@deck.gl/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@loaders.gl/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@developmentseed/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: maplibre-gl
+        update-types: ["version-update:semver-major"]
+      - dependency-name: monaco-editor
+        update-types: ["version-update:semver-major"]
+      # The toolchain majors move with the vite-plus release, which pins its
+      # own vite/rolldown/vitest peers.
+      - dependency-name: vite-plus
+        update-types: ["version-update:semver-major"]
+
+  # Keep the actions themselves fresh; that is where the supply-chain risk
+  # actually concentrates (ADR-0016's audit step covers packages, not actions).
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    labels: ["dependencies", "ci"]

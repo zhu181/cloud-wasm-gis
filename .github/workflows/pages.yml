@@ -24,6 +24,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Shipping dependencies must be clean: the security gate is the audit of the
+      # production tree (ADR-0016 pins the transitive fixes with overrides).
+      - name: Audit shipping dependencies
+        run: npm audit --audit-level=high --omit=dev
       # Format + lint + types. `vp check` is the single gate (ADR-0008).
       - run: npm run check
       # The unit suite (worker runner, protocol, plugin host, raster, proxy) has
