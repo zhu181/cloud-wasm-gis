@@ -43,8 +43,10 @@ export function MapView({ basemap, drawing, onBbox, layers }: MapViewProps) {
     const map = new maplibregl.Map({
       container,
       style: basemapStyle() as maplibregl.StyleSpecification,
-      center: [5.4, 52.1], // Netherlands: dense Sentinel-2 coverage for the sample
-      zoom: 7,
+      // Beijing, not the Netherlands: the default basemap (AMap, ADR-0013) only
+      // has imagery inside China, and the sample search needs Sentinel-2 cover.
+      center: [116.391, 39.907],
+      zoom: 9,
       attributionControl: { compact: true },
     });
     mapRef.current = map;

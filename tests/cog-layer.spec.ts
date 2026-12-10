@@ -24,7 +24,7 @@ test("ctx.raster.load → ctx.map.addLayer(cog) paints a deck.gl layer", async (
 
   await page.goto("/");
 
-  // Draw an AOI over the Netherlands, like the star chain does.
+  // Draw an AOI where the map opens, like the star chain does.
   await page.getByTestId("draw-bbox").click();
   const map = page.getByTestId("map");
   const box = (await map.boundingBox()) ?? { x: 0, y: 0, width: 800, height: 600 };

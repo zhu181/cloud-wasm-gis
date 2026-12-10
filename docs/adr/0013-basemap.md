@@ -25,6 +25,7 @@ The default is **AMap imagery**, because it is the only option that meets the st
 
 **Consequences**
 
+- The map opens over Beijing rather than the Netherlands (the old sample centre): AMap only carries imagery inside China, so a default view elsewhere would show "此区域无卫星图" tiles behind a China-reachable basemap. Sentinel-2 coverage is dense there too, so the sample chain is unaffected.
 - The default is knowingly misaligned with our own layers by a few hundred metres. That is a *presentation* offset: layer geometry stays WGS84 and every number in `ctx.raster`/`ctx.map` is unaffected, so no measurement is wrong — but a screenshot taken on the default is not a geodetic reference.
 - `tests/basemaps.test.ts` asserts exactly one visible basemap, that it is the default, that no tile template carries a key, and that the AMap warning mentions GCJ-02. `tests/smoke.spec.ts` asserts the default, the warning, and persistence across a reload — so the disclosure cannot be quietly dropped.
 - If a China-reachable WGS84 imagery source appears (Esri through a domestic CDN, or EOX if it proves reachable), changing `DEFAULT_BASEMAP` in `src/map/basemaps.ts` is the whole change.
