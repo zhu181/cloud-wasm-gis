@@ -7,13 +7,19 @@ WebAssembly, and renders the result on the GPU — no backend, no API key. Plann
 
 Current state: **M1, M2 and M3 shipped** — the three milestone chains run in the page. What is
 still open is proof, not code: the two manual gates in
-[`docs/acceptance.md`](docs/acceptance.md) §3/§4 that need a human with a CDSE token, and the
-optional backend, which is deployable but not deployed.
+[`docs/acceptance.md`](docs/acceptance.md) §3/§4 that need a human with a CDSE token, and the §2
+budget, deferred on the record by [ADR-0012](docs/adr/0012-budget-is-measured-not-gated.md). The
+optional backend **is deployed** (`https://cloud-wasm-gis-backend.3092268416.workers.dev`) and the
+live page uses it; unset the repository variable `BACKEND_URL` and the next build ships the tested
+backend-free default instead.
 
 ## What works, and how to try it
 
-**M1 — the star chain (no account, no key).** Draw a box on the map, pick a Sentinel-2 scene from
-the STAC results, press Run. The sample script searches Earth Search, reads a 512 px window of the
+**M1 — the star chain (no account, no key).** Draw a box on the map, or use the **Explorer** panel — dates, cloud cover,
+scene limit, and a **collection browser** that lists Earth Search's 9 collections and openEO's 138
+straight from the catalogues ([ADR-0014](docs/adr/0014-collections-read-by-the-shell.md)); a pick
+becomes `collections: ["…"]` in the generated search, so the console still shows exactly what ran.
+Pick a Sentinel-2 scene from the STAC results, press Run. The sample script searches Earth Search, reads a 512 px window of the
 red and nir COG bands with HTTP range requests, computes NDVI in the worker and paints the result
 as a PNG layer. `tests/star-chain.spec.ts` is the same chain under Playwright; it prints the
 run→layer duration on every run (budget: 2 s, §2 of the acceptance doc — measured, not gated, while
@@ -74,6 +80,9 @@ hand-wrapped and oxfmt would reflow tables.
 ## Deploy
 
 `.github/workflows/pages.yml` runs `vp check` → `vp test` → `vp build` → Playwright against
-`vp preview`, then deploys `dist/` to GitHub Pages on every push to `main`. The optional backend has
-its own workflow: it always bundles the Worker, and deploys only when the Cloudflare credentials
-exist.
+`vp preview`, then deploys `dist/` to GitHub Pages on every push to `main`. The optional backend
+deploys through **Cloudflare Workers Builds**, connected to this repo: a push that touches
+`server/**`, `wrangler.toml` or the lockfiles triggers `npm ci` → `npx wrangler deploy`, with no API
+token anywhere. `.github/workflows/backend.yml` still bundles the Worker on every `server/**` change
+so a broken import fails without an account, and its deploy step stays behind the repository
+variable `DEPLOY_BACKEND_VIA_ACTIONS` so the two deployers cannot race — leave it unset.
