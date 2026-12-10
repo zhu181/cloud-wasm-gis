@@ -35,7 +35,23 @@ export interface StoredJob {
   readonly submittedAt: string;
 }
 
-/** Shape guard — also used by the shell to validate an event payload. */
+/**
+ * The little of `localStorage` this module needs. Declared locally rather than
+ * using the DOM's `Storage`: this file is also type-checked by the Node test
+ * project, which has no DOM lib — and the browser store is the *only* DOM
+ * thing the shell remembers, so a two-method interface is the whole surface.
+ */
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/** The store, or `null` where there is none (SSR, private mode, a stub). */
+function store(): KeyValueStore | null {
+  const found = (globalThis as unknown as { localStorage?: KeyValueStore }).localStorage;
+  return found ?? null;
+}
+
 export function isStoredJob(value: unknown): value is StoredJob {
   if (typeof value !== "object" || value === null) return false;
   const job = value as Record<string, unknown>;
@@ -51,7 +67,7 @@ export function isStoredJob(value: unknown): value is StoredJob {
 export function loadJobs(): StoredJob[] {
   let raw: string | null = null;
   try {
-    raw = window.localStorage.getItem(JOBS_KEY);
+    raw = store()?.getItem(JOBS_KEY) ?? null;
   } catch {
     return [];
   }
@@ -66,7 +82,7 @@ export function loadJobs(): StoredJob[] {
 
 function write(jobs: readonly StoredJob[]): void {
   try {
-    window.localStorage.setItem(JOBS_KEY, JSON.stringify(jobs.slice(0, MAX_JOBS)));
+    store()?.setItem(JOBS_KEY, JSON.stringify(jobs.slice(0, MAX_JOBS)));
   } catch {
     // Private mode or a full quota: the job is still submitted, the panel
     // just will not survive a reload.

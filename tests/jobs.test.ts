@@ -6,6 +6,7 @@ import {
   forgetJob,
   loadJobs,
   rememberJob,
+  type KeyValueStore,
   type StoredJob,
 } from "../src/jobs.ts";
 
@@ -13,25 +14,19 @@ import {
 // store is deliberately dull: it must never lose a stored job to one bad
 // entry, must cap itself, and must not throw when storage is unavailable.
 
-const memoryStorage = (): Storage => {
+const memoryStorage = (): KeyValueStore => {
   const map = new Map<string, string>();
   return {
-    get length() {
-      return map.size;
-    },
-    clear: () => map.clear(),
     getItem: (key: string) => map.get(key) ?? null,
-    key: (index: number) => [...map.keys()][index] ?? null,
-    removeItem: (key: string) => void map.delete(key),
     setItem: (key: string, value: string) => void map.set(key, value),
-  } as Storage;
+  };
 };
 
-let storage: Storage;
+let storage: KeyValueStore;
 
 beforeEach(() => {
   storage = memoryStorage();
-  vi.stubGlobal("window", { localStorage: storage });
+  vi.stubGlobal("localStorage", storage);
 });
 
 const job = (id: string, minutesAgo = 0): StoredJob => ({
@@ -75,7 +70,7 @@ describe("the job store", () => {
     refusing.setItem = () => {
       throw new Error("QuotaExceededError");
     };
-    vi.stubGlobal("window", { localStorage: refusing });
+    vi.stubGlobal("localStorage", refusing);
     expect(() => rememberJob(job("j-1"))).not.toThrow();
     expect(loadJobs()).toEqual([]);
   });
