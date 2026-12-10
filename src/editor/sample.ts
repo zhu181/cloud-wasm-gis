@@ -102,6 +102,62 @@ return result;
 
 export const OPENEO_SCRIPT = openEOScript();
 
+/**
+ * Re-attach to a job the page already submitted (ADR-0015).
+ *
+ * The script is deliberately the tail of `openEOScript` and not the whole
+ * thing: `submit()` is what costs money, so a resume never mints a second
+ * job — it locks onto the id and walks the same status → logs → result →
+ * layer path. The window is clipped to the result's own bbox, because the AOI
+ * may have moved since the job was submitted.
+ *
+ * `AOI` comes from the run prelude as usual; when the map has no box, the
+ * result's bbox is used whole.
+ */
+export function resumeScript(job: {
+  readonly id: string;
+  readonly title: string;
+  readonly submittedAt: string;
+}): string {
+  return `// Resuming job ${job.id} — "${job.title}", submitted ${job.submittedAt}.
+// No submit(): this re-attaches to work already running on the server.
+const job = ctx.openeo.job(${JSON.stringify(job.id)});
+ctx.log.info(\`job \${job.id}: \${await job.status()}\`);
+
+let status = await job.status();
+while (status === "queued" || status === "running") {
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  ctx.checkCancel();
+  status = await job.status();
+  ctx.log.info(\`job \${job.id}: \${status}\`);
+}
+if (status !== "finished") {
+  ctx.log.error((await job.logs()).slice(-5).join("\\n"));
+  throw new Error(\`job \${job.id} ended \${status}\`);
+}
+
+const result = await job.result();
+const asset = Object.keys(result.assets)[0];
+ctx.log.info(\`result: \${asset}\`);
+
+// Window the result at the drawn AOI, clipped to the result's own extent.
+const [w, s, e, n] = AOI;
+const bbox =
+  w === 0 && s === 0 && e === 0 && n === 0
+    ? result.bbox
+    : [Math.max(w, result.bbox[0]), Math.max(s, result.bbox[1]), Math.min(e, result.bbox[2]), Math.min(n, result.bbox[3])];
+
+const raw = await ctx.raster.load(result, { asset });
+const win = await ctx.raster.window(raw, { bbox, size: 512 });
+await ctx.map.addLayer(
+  \`resumed: ${job.title.replace(/["\\`$]/g, "")}\`,
+  { values: win.values, width: win.width, height: win.height },
+  { bbox: win.bbox, palette: "ndvi" },
+);
+return result;
+`;
+}
+
 /** What the Explorer form collects; also the default the app searches with
  *  when a bbox is drawn, so results appear without pressing Run. */
 export interface SearchParams {

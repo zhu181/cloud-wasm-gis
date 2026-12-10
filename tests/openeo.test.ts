@@ -42,13 +42,30 @@ const json = (body: unknown, init: ResponseInit = {}): Response =>
 const apiPath = (pathname: string): string =>
   pathname.slice(new URL(OPENEO_BACKEND).pathname.replace(/\/$/, "").length) || "/";
 
+/** Everything the runtime logged — the job-continuity slice rides on it. */
+let logged: { level: string; message: string; data?: unknown }[] = [];
+
 function api(tokenValue: string | null = null): ReturnType<typeof createOpenEoApi> {
-  return createOpenEoApi({ getToken: () => tokenValue, checkCancel: () => {} });
+  const record = (level: string) => (message: string, data?: unknown) => {
+    logged.push({ level, message, data });
+  };
+  return createOpenEoApi({
+    getToken: () => tokenValue,
+    checkCancel: () => {},
+    log: {
+      debug: record("debug"),
+      info: record("info"),
+      warn: record("warn"),
+      error: record("error"),
+      progress: () => {},
+    },
+  });
 }
 
 beforeEach(() => {
   calls = [];
   routes = {};
+  logged = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -276,5 +293,75 @@ describe("ctx.openeo", () => {
     );
     openeo.disconnect();
     await expect(openeo.collections()).rejects.toMatchObject({ code: "OPONEO_AUTH" });
+  });
+});
+
+// ADR-0015: a job id outlives the tab. `submit()` announces the id so the
+// shell can store it, and `job(id)` walks the tail of the chain — status,
+// logs, result — without ever creating a second job.
+describe("ctx.openeo job continuity (ADR-0015)", () => {
+  it("announces a submitted job as a structured log payload", async () => {
+    const live = token(3600);
+    routes["GET /me"] = () => json({ user_id: "u" });
+    routes["POST /jobs"] = () => json({}, { status: 201, headers: { "OpenEO-Identifier": "j-9" } });
+    routes["POST /jobs/j-9/results"] = () => new Response(null, { status: 202 });
+    const openeo = api(live);
+    await openeo.connect();
+    await openeo.submit({
+      title: "NDVI over the drawn AOI",
+      process_graph: { n: { process_id: "ndvi", arguments: {} } },
+    });
+    const event = logged.find(
+      (entry) => (entry.data as { kind?: string } | undefined)?.kind === "openeo-job",
+    );
+    expect(event).toBeDefined();
+    expect(event!.message).toContain("j-9");
+    const stored = (event!.data as { job: { id: string; title: string; submittedAt: string } }).job;
+    expect(stored.id).toBe("j-9");
+    expect(stored.title).toBe("NDVI over the drawn AOI");
+    expect(Number.isNaN(Date.parse(stored.submittedAt))).toBe(false);
+  });
+
+  it("defaults a missing title to one the panel can show", async () => {
+    const live = token(3600);
+    routes["GET /me"] = () => json({ user_id: "u" });
+    routes["POST /jobs"] = () => json({}, { status: 201, headers: { "OpenEO-Identifier": "j-8" } });
+    routes["POST /jobs/j-8/results"] = () => new Response(null, { status: 202 });
+    const openeo = api(live);
+    await openeo.connect();
+    await openeo.submit({ process_graph: { n: { process_id: "ndvi", arguments: {} } } });
+    const event = logged.find(
+      (entry) => (entry.data as { kind?: string } | undefined)?.kind === "openeo-job",
+    );
+    const stored = (event!.data as { job: { title: string } }).job;
+    expect(stored.title.startsWith("cloud-wasm-gis ")).toBe(true);
+  });
+
+  it("re-attaches to an existing job without submitting another", async () => {
+    const live = token(3600);
+    routes["GET /me"] = () => json({ user_id: "u" });
+    routes["GET /jobs/j-old"] = () => json({ id: "j-old", status: "running" });
+    routes["GET /jobs/j-old/logs"] = () => json({ logs: [{ level: "info", message: "started" }] });
+    const openeo = api(live);
+    await openeo.connect();
+    const job = openeo.job("  j-old  ");
+    expect(job.id).toBe("j-old");
+    expect(await job.status()).toBe("running");
+    expect(await job.logs()).toEqual(["info: started"]);
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("refuses an empty id, and refuses any id without a session", async () => {
+    const live = token(3600);
+    routes["GET /me"] = () => json({ user_id: "u" });
+    const openeo = api(live);
+    await openeo.connect();
+    expect(() => openeo.job("   ")).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" }) as unknown as Error,
+    );
+    // A fresh api has no session: the id alone never authorises anything.
+    expect(() => api(live).job("j-old")).toThrow(
+      expect.objectContaining({ code: "OPONEO_AUTH" }) as unknown as Error,
+    );
   });
 });

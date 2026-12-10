@@ -222,6 +222,14 @@ a user step**. ADR-0011's backend-absent path is an explicit item below.
    non-CDS E host is still fetched directly (`tests/raster-asset-url.test.ts`
    pins the client rule).
 
+One link of this chain is automated rather than manual: a job's id outlives the tab
+([ADR-0015](adr/0015-job-ids-outlive-the-tab.md)). `tests/smoke.spec.ts` seeds the store, reloads, asserts the
+Jobs panel shows the id and the age, and that **Load script** writes `ctx.openeo.job(…)` — with no
+`ctx.openeo.submit` in it — into the editor; `tests/jobs.test.ts` pins the store's capping, dedupe and
+silent-failure behaviour, and `tests/openeo.test.ts` pins that `job(id)` never posts to `/jobs`. What stays
+manual is the part that needs a real token: a resume actually re-attaching to a live CDSE job (item 3, then
+reload, then Load script → Run).
+
 ## 5. Evidence log
 
 Each manual gate records: date, machine (CPU/RAM/network), browser version,

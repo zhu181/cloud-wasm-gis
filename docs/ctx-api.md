@@ -325,6 +325,7 @@ interface OpenEoApi {
   connect(accessToken?: string): Promise<{ user: string; backend: string }>;  // throws OPONEO_AUTH on 401/403
   collections(): Promise<{ id: string; title: string }[]>;
   submit(graph: ProcessGraph): Promise<JobHandle>;
+  job(id: string): JobHandle;                // re-attach to an existing job — never submits
   disconnect(): void;                        // drops the in-memory token
 }
 
@@ -348,6 +349,14 @@ openEO creates and starts in two calls. The backend base is `https://openeo.data
 (the bare host answers 404 without CORS, which a browser reports as `Failed to fetch`) and the token goes out
 as `Bearer oidc/CDSE/<token>` (a bare bearer is 403 on `/me`); both were pinned against live CDSE on
 2026-12-09 and are guarded by `tests/openeo.test.ts`.
+
+`job(id)` is the resume half (ADR-0015): it needs the same session token and returns the same
+`JobHandle`, so `status()`/`logs()`/`result()`/`cancel()` work on a job submitted from another tab,
+another day, or before a reload — without touching `POST /jobs`. A `submit` also emits a structured log
+payload the shell stores (`{ kind: "openeo-job", job: { id, title, submittedAt } }`, the same side-channel
+`ctx.stac.search` uses for `stac-items`); the job id and title are not secret, the token is. The panel
+turns that into a generated script, never an automatic poll: a resume costs CDSE nothing until the user
+runs it, and `resumeScript` (the editor's "Load script") reuses the result chain from §6b.
 
 Runtime rules: the token is never written to `localStorage`/`IndexedDB`/the URL; `connect` rejects a token whose `exp`
 is in the past before making a request; a 401/403 mid-job raises `CtxError` with `code: "OPONEO_AUTH"` and the UI

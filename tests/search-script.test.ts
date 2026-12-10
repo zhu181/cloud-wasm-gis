@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_SEARCH, SEARCH_SCRIPT, searchScript } from "../src/editor/sample.ts";
+import { DEFAULT_SEARCH, SEARCH_SCRIPT, resumeScript, searchScript } from "../src/editor/sample.ts";
 
 // The Explorer's whole claim is that the form edits the script visibly and
 // nothing else — so the generated code is the thing worth testing.
@@ -50,5 +50,39 @@ describe("the openEO script", () => {
     const { openEOScript } = await import("../src/editor/sample.ts");
     expect(openEOScript("SENTINEL_2_L2A")).toContain('id: "SENTINEL_2_L2A"');
     expect(openEOScript("X")).toContain("load_collection");
+  });
+});
+
+// ADR-0015's other half: resuming must never mint a second job, and the
+// stored title is user data — it cannot break the code it is written into.
+describe("the resume script", () => {
+  const script = resumeScript({
+    id: "j-9f31",
+    title: "NDVI over the drawn AOI",
+    submittedAt: "2026-12-10T10:00:00.000Z",
+  });
+
+  it("re-attaches by id instead of submitting", () => {
+    expect(script).toContain('ctx.openeo.job("j-9f31")');
+    expect(script).not.toContain("ctx.openeo.submit");
+    expect(script).toContain("await job.status()");
+    expect(script).toContain("ctx.raster.load(result");
+  });
+
+  it("says which job, so the console is the record", () => {
+    expect(script).toContain("Resuming job j-9f31");
+    expect(script).toContain("NDVI over the drawn AOI");
+  });
+
+  it("strips anything in the title that could break the template", () => {
+    const hostile = resumeScript({
+      id: "j-1",
+      title: 'a `b ${x} "c"',
+      submittedAt: "2026-12-10T10:00:00.000Z",
+    });
+    const layerLine = hostile.split("\n").find((line) => line.startsWith("  `resumed:"));
+    // `$` and `"` are dropped by resumeScript's sanitiser, so the emitted
+    // literal has exactly the two backticks that make it a literal.
+    expect(layerLine).toBe("  `resumed: a b {x} c`,");
   });
 });

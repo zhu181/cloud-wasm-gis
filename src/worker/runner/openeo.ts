@@ -7,7 +7,7 @@
 // URL carries it, every message is a fixed string.
 
 import { isTokenExpired } from "../../token.ts";
-import type { JobHandle, OpenEoApi, ProcessGraph } from "../../editor/ctx.d.ts";
+import type { JobHandle, LogApi, OpenEoApi, ProcessGraph } from "../../editor/ctx.d.ts";
 import type { StacItem } from "../protocol.ts";
 import { CtxError, networkError, toCtxError } from "./errors.ts";
 import { normalizeStacItem } from "./stac.ts";
@@ -43,6 +43,10 @@ interface OpenEoRuntime {
   getToken(): string | null;
   /** Cooperative cancel check (docs/ctx-api.md §7). */
   checkCancel(): void;
+  /** The run's console bridge. `submit` reports the new job through it, with
+   *  structured data the page reads to remember the id (the same shape
+   *  ctx.stac.search uses for results — docs/worker-protocol.md §2). */
+  log: LogApi;
 }
 
 /** Coerce a JSON field that should be a string without tripping strict lint. */
@@ -215,6 +219,7 @@ export function createOpenEoApi(rt: OpenEoRuntime): OpenEoApi {
     async submit(graph: ProcessGraph) {
       requireSession();
       rt.checkCancel();
+      const title = graph.title ?? `cloud-wasm-gis ${Date.now()}`;
       const response = await call("/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -222,10 +227,7 @@ export function createOpenEoApi(rt: OpenEoRuntime): OpenEoApi {
         // graph nested under `process`. Posting it flat is answered 400
         // `ProcessGraphMissing` by CDSE 1.2 (verified 2026-12-09), so the
         // wrapping is the bridge's job, not the script's.
-        body: JSON.stringify({
-          title: graph.title ?? `cloud-wasm-gis ${Date.now()}`,
-          process: { process_graph: graph.process_graph },
-        }),
+        body: JSON.stringify({ title, process: { process_graph: graph.process_graph } }),
       });
       // openEO answers with the id in a header; some deployments also in the body.
       const body = (await response.json().catch(() => ({}))) as { id?: unknown; job_id?: unknown };
@@ -239,6 +241,25 @@ export function createOpenEoApi(rt: OpenEoRuntime): OpenEoApi {
       }
       // POST /jobs only *creates*; starting is a separate call (openEO 1.x).
       await call(`/jobs/${jobId}/results`, { method: "POST", headers: { Accept: "*/*" } });
+      // A job outlives this page load (ADR-0015): the page keeps the id so a
+      // reload can re-attach with ctx.openeo.job(id). The id is not a secret —
+      // reading the job still needs the token — so it may cross the boundary.
+      rt.log.info(`job ${jobId} created: ${title}`, {
+        kind: "openeo-job",
+        job: { id: jobId, title, submittedAt: new Date().toISOString() },
+      });
+      return handle(jobId);
+    },
+
+    job(id: string) {
+      requireSession();
+      const jobId = id.trim();
+      if (jobId === "") {
+        throw new CtxError("ctx.openeo.job needs a job id", {
+          code: "INVALID_INPUT",
+          hint: "pass the id returned by submit(), or one the Jobs panel remembered",
+        });
+      }
       return handle(jobId);
     },
 

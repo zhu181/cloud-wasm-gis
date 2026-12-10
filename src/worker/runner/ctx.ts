@@ -153,7 +153,11 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
       backendUrl: hooks.backendUrl ?? null,
     }),
     map,
-    openeo: createOpenEoApi({ getToken: () => hooks.accessToken ?? null, checkCancel }),
+    openeo: createOpenEoApi({
+      getToken: () => hooks.accessToken ?? null,
+      checkCancel,
+      log,
+    }),
   };
   return ctx;
 }

@@ -45,6 +45,11 @@ range through the proxy below. The chain was verified end to end against CDSE (a
 `OPENEO_ACCESS_TOKEN=… npx vp exec playwright test tests/openeo-chain.spec.ts`, which skips without
 a token.
 
+A submitted job's id outlives the tab ([ADR-0015](docs/adr/0015-job-ids-outlive-the-tab.md)): the
+Jobs panel lists what this browser submitted, and **Load script** writes a resume script —
+`ctx.openeo.job(id)` and the same status → result → layer tail — without ever creating a second job.
+The token is still memory-only, so a resume needs a fresh paste; nothing polls in the background.
+
 **Optional thin backend.** `server/backend.ts` is a Workers-shaped handler with an authorless byte
 proxy (`/api/fetch`, for CDSE assets whose CORS headers block range reads) and a stateless
 device-flow broker (`/api/device/*`, removes the terminal step). It is never required: without it

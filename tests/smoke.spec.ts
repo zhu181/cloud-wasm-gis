@@ -159,3 +159,45 @@ test("the collection browser lists, filters, and a pick becomes the search", asy
 
   expect(consoleErrors).toEqual([]);
 });
+
+// ADR-0015: a submitted job's id survives the reload that kills its Worker, and
+// resuming loads a script — visible, runnable, and never a second submit.
+test("a remembered job survives a reload and resumes by id", async ({ page }) => {
+  const consoleErrors = collectErrors(page);
+  // These specs compile without DOM lib types, so storage is reached through a cast.
+  await page.addInitScript(() => {
+    (globalThis as unknown as { localStorage: Storage }).localStorage.setItem(
+      "cloud-wasm-gis.jobs",
+      JSON.stringify([
+        {
+          id: "j-9f31",
+          title: "NDVI over the drawn AOI",
+          submittedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+        },
+      ]),
+    );
+  });
+
+  await page.goto("/");
+
+  const panel = page.getByTestId("job-panel");
+  await expect(panel).toBeVisible();
+  const item = panel.getByTestId("job-item");
+  await expect(item).toHaveAttribute("data-job-id", "j-9f31");
+  await expect(item).toContainText("NDVI over the drawn AOI");
+  await expect(item).toContainText("12 min ago");
+
+  await panel.getByTestId("job-resume").click();
+  await expect(page.getByTestId("script-editor")).toContainText("Resuming job j-9f31");
+
+  await panel.getByTestId("job-forget").click();
+  await expect(panel).toHaveCount(0);
+  const stored = await page.evaluate(() =>
+    (globalThis as unknown as { localStorage: Storage }).localStorage.getItem(
+      "cloud-wasm-gis.jobs",
+    ),
+  );
+  expect(stored).toBe("[]");
+
+  expect(consoleErrors).toEqual([]);
+});

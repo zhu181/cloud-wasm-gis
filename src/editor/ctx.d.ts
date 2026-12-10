@@ -247,6 +247,11 @@ interface OpenEoApi {
   collections(): Promise<{ id: string; title: string }[]>;
   /** Create and start a batch job on the backend; poll the handle for progress. */
   submit(graph: ProcessGraph): Promise<JobHandle>;
+  /** Re-attach to a job created earlier — by `submit` in this run, or by
+   *  another page load altogether (ADR-0015). The id is enough: `status()`,
+   *  `logs()`, `result()` and `cancel()` are the same calls `submit` returns.
+   *  A token is still required, so `connect()` comes first. */
+  job(id: string): JobHandle;
   disconnect(): void;
 }
 

@@ -4,16 +4,19 @@ import {
   DEFAULT_SEARCH,
   OPENEO_SCRIPT,
   SAMPLE_SCRIPT,
+  resumeScript,
   runPrelude,
   searchScript,
   type SearchParams,
 } from "./editor/sample.ts";
+import { forgetJob, isStoredJob, loadJobs, rememberJob, type StoredJob } from "./jobs.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
 import type { MapLayer } from "./map/layers.ts";
 import { layerProvenance } from "./map/layers.ts";
 import { LoginPanel } from "./shell/LoginPanel.tsx";
+import { JobPanel } from "./shell/JobPanel.tsx";
 import { PluginPanel } from "./shell/PluginPanel.tsx";
 import { Explorer } from "./shell/Explorer.tsx";
 import { Splitter } from "./shell/Splitter.tsx";
@@ -63,6 +66,8 @@ export default function App() {
   const [logs, setLogs] = useState<string[]>([]);
   const [plugins, setPlugins] = useState<string[]>([]);
   const [hasToken, setHasToken] = useState(false);
+  // Job ids submitted from this browser (ADR-0015): memory of the id, nothing else.
+  const [jobs, setJobs] = useState<StoredJob[]>(loadJobs);
   // What the Explorer last asked for; a drawn box re-runs this, not the default.
   const [search, setSearch] = useState<SearchParams>(DEFAULT_SEARCH);
   const [basemap, setBasemap] = useState<BasemapId>(readBasemap);
@@ -142,7 +147,7 @@ export default function App() {
         break;
       case "log": {
         setLogs((prev) => [...prev.slice(-199), `${msg.level}: ${msg.message}`]);
-        const data = msg.data as { kind?: string; items?: unknown } | undefined;
+        const data = msg.data as { kind?: string; items?: unknown; job?: unknown } | undefined;
         if (data?.kind === "stac-items" && Array.isArray(data.items)) {
           const found = data.items as StacItem[];
           setItems(found);
@@ -151,6 +156,9 @@ export default function App() {
               ? current
               : (found[0]?.id ?? null),
           );
+        }
+        if (data?.kind === "openeo-job" && isStoredJob(data.job)) {
+          setJobs(rememberJob(data.job));
         }
         break;
       }
@@ -336,6 +344,11 @@ export default function App() {
                 runScript(searchScript(params));
               }}
               onOpenEO={(script) => runScript(script)}
+            />
+            <JobPanel
+              jobs={jobs}
+              onResume={(job) => setCode(resumeScript(job))}
+              onForget={(id) => setJobs(forgetJob(id))}
             />
             <WorkerStatus
               {...workerFacts}

@@ -84,3 +84,12 @@ A catalogue's dataset entry (Earth Search's `sentinel-2-l2a`, CDSE openEO's
 STAC script or as `load_collection.id` in an openEO one. Items are still
 fetched by the worker; ids are not translated between the two catalogues, since
 their spellings differ and a wrong translation fails silently as "no scenes".
+## Job
+
+An openEO batch job on CDSE, identified by its server-side id (`j-…`), not by
+the `JobHandle` that reached it — the handle dies with the Worker, the id does
+not (ADR-0015). The shell stores `{ id, title, submittedAt }` so the **Jobs**
+panel can offer a **resume**: `ctx.openeo.job(id)` plus the status → result →
+layer tail. Resuming never submits; submitting is the only step that spends
+credits. A stored id is not a credential — the token is still memory-only.
+_Avoid_: task, run, handle (for the stored thing)
