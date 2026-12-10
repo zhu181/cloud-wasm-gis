@@ -1,4 +1,5 @@
 import type { MapLayer } from "./layers.ts";
+import { Panel } from "../shell/Panel.tsx";
 
 export interface LayerPanelProps {
   layers: MapLayer[];
@@ -6,8 +7,7 @@ export interface LayerPanelProps {
 
 export function LayerPanel({ layers }: LayerPanelProps) {
   return (
-    <section className="panel" data-testid="layer-panel">
-      <h2>Layers</h2>
+    <Panel title="Layers" count={layers.length} testId="layer-panel">
       {layers.length === 0 ? (
         <p className="muted">No layers yet — draw a box and run the script.</p>
       ) : (
@@ -34,7 +34,7 @@ export function LayerPanel({ layers }: LayerPanelProps) {
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -49,8 +49,7 @@ export interface StacResultsProps {
 
 export function StacResults({ items, selectedId, onSelect }: StacResultsProps) {
   return (
-    <section className="panel" data-testid="stac-results">
-      <h2>Scenes</h2>
+    <Panel title="Scenes" count={items.length} testId="stac-results">
       {items.length === 0 ? (
         <p className="muted">Draw a box on the map to search Sentinel-2.</p>
       ) : (
@@ -77,6 +76,6 @@ export function StacResults({ items, selectedId, onSelect }: StacResultsProps) {
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }

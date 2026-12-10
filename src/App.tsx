@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CodeEditor } from "./editor/CodeEditor.tsx";
 import { OPENEO_SCRIPT, SAMPLE_SCRIPT, SEARCH_SCRIPT, runPrelude } from "./editor/sample.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
@@ -7,6 +7,10 @@ import type { MapLayer } from "./map/layers.ts";
 import { layerProvenance } from "./map/layers.ts";
 import { LoginPanel } from "./shell/LoginPanel.tsx";
 import { PluginPanel } from "./shell/PluginPanel.tsx";
+import { Splitter } from "./shell/Splitter.tsx";
+import { WorkerStatus, type WorkerStatusFacts } from "./shell/WorkerStatus.tsx";
+import { PLUGIN_BUDGET_MS } from "./worker/client.ts";
+import { clampEditorHeight, clampLeftWidth } from "./shell/resize.ts";
 import { discoverBackend, type BackendConfig } from "./backend-config.ts";
 import { createWorkerClient } from "./worker/client.ts";
 import type { WorkerClient } from "./worker/client.ts";
@@ -34,6 +38,20 @@ export default function App() {
   const [runError, setRunError] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [plugins, setPlugins] = useState<string[]>([]);
+  const [hasToken, setHasToken] = useState(false);
+  const [workerFacts, setWorkerFacts] = useState<WorkerStatusFacts>({
+    phase: "booting",
+    protocol: null,
+    bootMs: null,
+    runId: null,
+    startedAt: null,
+  });
+  // Pane sizes: null until the user drags, so the CSS defaults stay in charge.
+  const [leftWidth, setLeftWidth] = useState<number | null>(null);
+  const [editorHeight, setEditorHeight] = useState<number | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const leftRef = useRef<HTMLDivElement | null>(null);
+  const bootAtRef = useRef(performance.now());
 
   const workerRef = useRef<WorkerClient | null>(null);
   const tokenRef = useRef<string | null>(null); // memory only: never localStorage, never a log
@@ -68,8 +86,10 @@ export default function App() {
       onWorkerError: (error) => {
         setRunning(false);
         setRunError(error.message);
+        setWorkerFacts((prev) => ({ ...prev, phase: "died", runId: null, startedAt: null }));
       },
     });
+    bootAtRef.current = performance.now();
     workerRef.current = client;
     client.init({
       accessToken: tokenRef.current,
@@ -86,6 +106,12 @@ export default function App() {
   function handleMessage(msg: FromWorker): void {
     switch (msg.type) {
       case "ready":
+        setWorkerFacts((prev) => ({
+          ...prev,
+          phase: prev.phase === "running" ? "running" : "ready",
+          protocol: msg.protocol,
+          bootMs: Math.round(performance.now() - bootAtRef.current),
+        }));
         break;
       case "log": {
         setLogs((prev) => [...prev.slice(-199), `${msg.level}: ${msg.message}`]);
@@ -153,6 +179,7 @@ export default function App() {
       case "result":
         setRunning(false);
         setRunError(null);
+        setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setLogs((prev) => [
           ...prev.slice(-199),
           ...msg.stdout,
@@ -161,6 +188,7 @@ export default function App() {
         break;
       case "error":
         setRunning(false);
+        setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setRunError(
           msg.error.hint ? `${msg.error.message} — ${msg.error.hint}` : msg.error.message,
         );
@@ -173,7 +201,13 @@ export default function App() {
     if (client === null || runningRef.current) return;
     setRunError(null);
     setRunning(true);
-    client.run(runPrelude(bboxOverride, selectedRef.current) + script);
+    const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
+    setWorkerFacts((prev) => ({
+      ...prev,
+      phase: "running",
+      runId,
+      startedAt: Date.now(),
+    }));
   }
 
   function addPlugin(name: string, wasm: ArrayBuffer): void {
@@ -210,59 +244,111 @@ export default function App() {
         </ul>
       </header>
 
-      <div className="workspace">
-        <div className="left">
+      <div
+        className="workspace"
+        ref={workspaceRef}
+        style={
+          leftWidth === null ? undefined : ({ "--left-width": `${leftWidth}px` } as CSSProperties)
+        }
+      >
+        <div
+          className="left"
+          ref={leftRef}
+          style={
+            editorHeight === null
+              ? undefined
+              : ({ "--editor-height": `${editorHeight}px` } as CSSProperties)
+          }
+        >
           <CodeEditor value={code} onChange={setCode} onRun={() => runScript(code)} />
-          <div className="toolbar">
-            <button
-              type="button"
-              className="primary"
-              data-testid="run-button"
-              disabled={running}
-              onClick={() => runScript(code)}
-            >
-              {running ? "Running…" : "Run script"}
-            </button>
-            <button
-              type="button"
-              data-testid="load-openeo-sample"
-              disabled={running}
-              onClick={() => setCode(OPENEO_SCRIPT)}
-            >
-              openEO sample
-            </button>
-            {runError !== null ? (
-              <p className="error" data-testid="run-error" role="alert">
-                {runError}
-              </p>
+          <Splitter
+            orientation="horizontal"
+            label="Resize the script editor"
+            testId="splitter-editor"
+            onDelta={(delta) =>
+              setEditorHeight((current) =>
+                clampEditorHeight(
+                  (current ??
+                    leftRef.current?.querySelector<HTMLElement>(".editor")?.offsetHeight ??
+                    352) + delta,
+                  window.innerHeight,
+                ),
+              )
+            }
+          />
+          <div className="left-scroll">
+            <div className="toolbar">
+              <button
+                type="button"
+                className="primary"
+                data-testid="run-button"
+                disabled={running}
+                onClick={() => runScript(code)}
+              >
+                {running ? "Running…" : "Run script"}
+              </button>
+              <button
+                type="button"
+                data-testid="load-openeo-sample"
+                disabled={running}
+                onClick={() => setCode(OPENEO_SCRIPT)}
+              >
+                openEO sample
+              </button>
+              {runError !== null ? (
+                <p className="error" data-testid="run-error" role="alert">
+                  {runError}
+                </p>
+              ) : null}
+            </div>
+            <WorkerStatus
+              {...workerFacts}
+              plugins={plugins.length}
+              tokenPresent={hasToken}
+              backendUrl={backend?.backendUrl ?? null}
+              budgetMs={PLUGIN_BUDGET_MS}
+            />
+            <StacResults
+              items={items}
+              selectedId={selectedItemId}
+              onSelect={(id) => setSelectedItemId(id)}
+            />
+            <LayerPanel layers={layers} />
+            <PluginPanel plugins={plugins} onAdd={addPlugin} />
+            <LoginPanel
+              backend={backend}
+              onToken={(token) => {
+                tokenRef.current = token;
+                setHasToken(true);
+                // The worker is where ctx.openeo runs; a fresh worker (after a
+                // plugin timeout) is re-seeded from the client's stored token.
+                workerRef.current?.init({
+                  accessToken: token,
+                  backendUrl: backendRef.current?.backendUrl ?? null,
+                });
+              }}
+            />
+            {logs.length > 0 ? (
+              <details className="panel console" data-testid="console">
+                <summary>Console ({logs.length})</summary>
+                <pre>{logs.slice(-40).join("\n")}</pre>
+              </details>
             ) : null}
           </div>
-          <StacResults
-            items={items}
-            selectedId={selectedItemId}
-            onSelect={(id) => setSelectedItemId(id)}
-          />
-          <LayerPanel layers={layers} />
-          <PluginPanel plugins={plugins} onAdd={addPlugin} />
-          <LoginPanel
-            backend={backend}
-            onToken={(token) => {
-              tokenRef.current = token;
-              // The worker is where ctx.openeo runs; a fresh worker (after a
-              // plugin timeout) is re-seeded from the client's stored token.
-              workerRef.current?.init({
-                accessToken: token,
-                backendUrl: backendRef.current?.backendUrl ?? null,
-              });
-            }}
-          />
-          {logs.length > 0 ? (
-            <details className="panel console" data-testid="console">
-              <summary>Console ({logs.length})</summary>
-              <pre>{logs.slice(-40).join("\n")}</pre>
-            </details>
-          ) : null}
         </div>
+        <Splitter
+          orientation="vertical"
+          label="Resize the left column"
+          testId="splitter-column"
+          onDelta={(delta) =>
+            setLeftWidth((current) =>
+              clampLeftWidth(
+                (current ?? leftRef.current?.offsetWidth ?? 420) + delta,
+                workspaceRef.current?.offsetWidth ?? window.innerWidth,
+              ),
+            )
+          }
+        />
         <div className="right">
           <div className="map-toolbar">
             <label>

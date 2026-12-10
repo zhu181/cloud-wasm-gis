@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { collectErrors } from "./helpers/console.ts";
 import { setScript } from "./helpers/script.ts";
 
 /**
@@ -20,11 +21,7 @@ const EMPTY_MODULE = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00
 
 test("an uploaded plugin runs, and its trap is reported as a result", async ({ page }) => {
   test.setTimeout(TIMEOUT);
-  const errors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = collectErrors(page);
 
   await page.goto("/");
 

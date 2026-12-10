@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { collectErrors } from "./helpers/console.ts";
 import { setScript } from "./helpers/script.ts";
 
 /**
@@ -19,11 +20,7 @@ const TIMEOUT = 300_000;
 
 test("ctx.raster.load → ctx.map.addLayer(cog) paints a deck.gl layer", async ({ page }) => {
   test.setTimeout(TIMEOUT);
-  const errors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = collectErrors(page);
 
   await page.goto("/");
 

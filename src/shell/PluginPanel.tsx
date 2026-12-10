@@ -3,6 +3,7 @@
 // ArrayBuffer the caller already has or the name of something added here.
 
 import { useRef } from "react";
+import { Panel } from "./Panel.tsx";
 
 interface Props {
   /** Names added this session, in upload order. */
@@ -20,8 +21,7 @@ export function PluginPanel({ plugins, onAdd }: Props) {
   }
 
   return (
-    <section className="panel" data-testid="plugin-panel">
-      <h2>Plugins</h2>
+    <Panel title="Plugins" count={plugins.length} testId="plugin-panel">
       <label className="plugin-add">
         Add .wasm
         <input
@@ -47,6 +47,6 @@ export function PluginPanel({ plugins, onAdd }: Props) {
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }

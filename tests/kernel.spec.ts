@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { collectErrors } from "./helpers/console.ts";
 
 /**
  * ctx.run in a real browser (docs/ctx-api.md §5, M2 slice 1).
@@ -36,11 +37,7 @@ const COG_BASE64 =
 
 test("the kernel boots in a worker and lists the allowlist", async ({ page }) => {
   test.setTimeout(TIMEOUT);
-  const errors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = collectErrors(page);
 
   await page.goto("/");
   const log = await runScript(
@@ -61,11 +58,7 @@ test("the kernel boots in a worker and lists the allowlist", async ({ page }) =>
 
 test("a guest tool runs over the wire and answers on stdout", async ({ page }) => {
   test.setTimeout(TIMEOUT);
-  const errors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = collectErrors(page);
 
   await page.goto("/");
   const log = await runScript(
