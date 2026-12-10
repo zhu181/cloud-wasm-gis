@@ -12,7 +12,7 @@ export interface SplitterProps {
   orientation: "vertical" | "horizontal";
   /** What the divider does, for a screen reader ("Resize the script panel"). */
   label: string;
-  onDelta(delta: number): void;
+  onDelta: (delta: number) => void;
   testId?: string;
 }
 

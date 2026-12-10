@@ -109,8 +109,53 @@ test("the explorer explains why it cannot search without an AOI", async ({ page 
   await page.goto("/");
 
   await expect(page.getByTestId("explorer-aoi")).toContainText("No box drawn");
-  await page.getByRole("button", { name: "Search Sentinel-2" }).click();
+  await page.getByRole("button", { name: "Search scenes" }).click();
   await expect(page.getByTestId("explorer-error")).toContainText("Draw a box");
+
+  expect(consoleErrors).toEqual([]);
+});
+
+// The collection browser fetches listings straight from the page (both
+// catalogues answer CORS `*`). Stubbed here so CI proves the wiring and the
+// filter without depending on two third parties; picking an id must change
+// what the Explorer's script will ask for.
+test("the collection browser lists, filters, and a pick becomes the search", async ({ page }) => {
+  const consoleErrors = collectErrors(page);
+  await page.route("**/v1/collections", (route) =>
+    route.fulfill({
+      json: {
+        collections: [
+          { id: "sentinel-2-l2a", title: "Sentinel-2 L2A", description: "10 m optical" },
+          { id: "landsat-c2-l2", title: "Landsat C2 L2", description: "30 m optical" },
+        ],
+      },
+    }),
+  );
+  await page.route("**/openeo/1.2/collections", (route) =>
+    route.fulfill({ json: { collections: [{ id: "SENTINEL_2_L2A", title: "S2 L2A" }] } }),
+  );
+
+  await page.goto("/");
+  await page.getByText("Browse collections").click();
+
+  await expect(page.getByTestId("collections-tab-stac")).toHaveAttribute("data-selected", "true");
+  await expect(page.getByTestId("collection")).toHaveCount(2);
+
+  await page.getByTestId("collections-filter").fill("landsat");
+  await expect(page.getByTestId("collection")).toHaveCount(1);
+  await page.getByTestId("collection").click();
+  await expect(page.getByTestId("explorer-collection")).toContainText("landsat-c2-l2");
+
+  await page.getByTestId("collections-tab-openeo").click();
+  await expect(page.getByTestId("collection")).toHaveCount(1);
+  await expect(page.getByTestId("collection")).toHaveAttribute(
+    "data-collection-id",
+    "SENTINEL_2_L2A",
+  );
+  await page.getByTestId("collection").click();
+  await expect(page.getByTestId("explorer-openeo-collection")).toContainText("SENTINEL_2_L2A");
+  // Picking in one catalogue must not disturb the other's choice.
+  await expect(page.getByTestId("explorer-collection")).toContainText("landsat-c2-l2");
 
   expect(consoleErrors).toEqual([]);
 });

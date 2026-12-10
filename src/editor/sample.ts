@@ -40,7 +40,8 @@ return scene;
 /** M3 sample: an openEO NDVI job over the drawn AOI on CDSE. Paste a token in
  *  the login panel first; the batch job runs server-side and the result item's
  *  assets are presigned URLs. */
-export const OPENEO_SCRIPT = `// openEO batch job on CDSE (needs a pasted token).
+export function openEOScript(collection = "SENTINEL2_L2A"): string {
+  return `// openEO batch job on CDSE (needs a pasted token).
 const { user, backend } = await ctx.openeo.connect();
 ctx.log.info(\`connected as \${user} on \${backend}\`);
 
@@ -50,7 +51,7 @@ const job = await ctx.openeo.submit({
     load: {
       process_id: "load_collection",
       arguments: {
-        id: "SENTINEL2_L2A",
+        id: ${JSON.stringify(collection)},
         spatial_extent: { west: AOI[0], south: AOI[1], east: AOI[2], north: AOI[3] },
         temporal_extent: ["2025-06-01", "2025-06-15"],
         bands: ["B04", "B08"],
@@ -97,10 +98,16 @@ await ctx.map.addLayer(
 );
 return result;
 `;
+}
+
+export const OPENEO_SCRIPT = openEOScript();
 
 /** What the Explorer form collects; also the default the app searches with
  *  when a bbox is drawn, so results appear without pressing Run. */
 export interface SearchParams {
+  /** Catalogue collection id. Undefined means "the worker's default", and the
+   *  generated script omits `collections` entirely rather than guessing. */
+  collection?: string;
   /** STAC datetime interval, "start/end" (either side may be open). */
   datetime: string;
   /** Inclusive upper bound on `eo:cloud_cover`, percent. */
@@ -118,9 +125,13 @@ export const DEFAULT_SEARCH: SearchParams = {
 /** The script the Explorer runs. The params are spliced in as literals so the
  *  code in the console is the code that ran — nothing hidden in a prelude. */
 export function searchScript(params: SearchParams): string {
+  const collections =
+    params.collection === undefined
+      ? ""
+      : `  collections: [${JSON.stringify(params.collection)}],\n`;
   return `const scenes = await ctx.stac.search({
   bbox: AOI,
-  datetime: ${JSON.stringify(params.datetime)},
+${collections}  datetime: ${JSON.stringify(params.datetime)},
   limit: ${JSON.stringify(params.limit)},
   query: { "eo:cloud_cover": { lt: ${JSON.stringify(params.maxCloud)} } },
 });

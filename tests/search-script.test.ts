@@ -28,8 +28,27 @@ describe("the generated search script", () => {
     });
   });
 
+  it("omits collections unless one was picked, and splices it when it was", () => {
+    expect(searchScript(DEFAULT_SEARCH)).not.toContain("collections:");
+    const code = searchScript({
+      collection: "sentinel-2-l2a",
+      datetime: "2024-01-01/2024-12-31",
+      maxCloud: 60,
+      limit: 8,
+    });
+    expect(code).toContain('collections: ["sentinel-2-l2a"]');
+  });
+
   it("cannot be broken by a quote in a value", () => {
     const code = searchScript({ datetime: 'x"/**/', maxCloud: 0, limit: 1 });
     expect(code).toContain('datetime: "x\\"/**/"');
+  });
+});
+
+describe("the openEO script", () => {
+  it("loads the collection it was given", async () => {
+    const { openEOScript } = await import("../src/editor/sample.ts");
+    expect(openEOScript("SENTINEL_2_L2A")).toContain('id: "SENTINEL_2_L2A"');
+    expect(openEOScript("X")).toContain("load_collection");
   });
 });

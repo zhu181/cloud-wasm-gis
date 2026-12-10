@@ -1,19 +1,22 @@
 // The Explorer: choose what to search for, rather than editing the script to
 // change a date. Submitting writes the search into the editor's language (a
 // generated script) and runs it, so the console shows exactly what was asked —
-// there is no private API between this form and the worker.
+// there is no private API between this form and the worker. The collection
+// browser only selects an id; it never fetches items itself.
 
 import { useState, type FormEvent } from "react";
 import { Panel } from "./Panel.tsx";
-import { DEFAULT_SEARCH, type SearchParams } from "../editor/sample.ts";
+import { CollectionBrowser } from "./CollectionBrowser.tsx";
+import { DEFAULT_SEARCH, openEOScript, type SearchParams } from "../editor/sample.ts";
+import type { CatalogueSource } from "../catalogue.ts";
 import type { BBox } from "../worker/protocol.ts";
 
 export interface ExplorerProps {
   aoi: BBox | null;
   running: boolean;
-  onSearch(params: SearchParams): void;
-  /** Runs the openEO sample: the same AOI, a real batch job on CDSE. */
-  onOpenEO(): void;
+  onSearch: (params: SearchParams) => void;
+  /** Runs the openEO job script for the given collection id. */
+  onOpenEO: (script: string) => void;
 }
 
 /** Split "start/end" into its two dates; an open side becomes "". */
@@ -38,8 +41,11 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
   const [cloud, setCloud] = useState(String(DEFAULT_SEARCH.maxCloud));
   const [limit, setLimit] = useState(String(DEFAULT_SEARCH.limit));
   const [problem, setProblem] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<Partial<Record<CatalogueSource, string>>>({});
 
   const datetimeIsValid = start === "" || end === "" || start <= end;
+  const stacCollection = chosen.stac;
+  const openEOCollection = chosen.openeo;
 
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -53,6 +59,7 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
     }
     setProblem(null);
     onSearch({
+      ...(stacCollection === undefined ? {} : { collection: stacCollection }),
       datetime: join(start, end),
       maxCloud: numberIn(cloud, 0, 100, DEFAULT_SEARCH.maxCloud),
       limit: Math.round(numberIn(limit, 1, 100, DEFAULT_SEARCH.limit)),
@@ -111,6 +118,12 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
             />
           </label>
         </div>
+        <p className="muted" data-testid="explorer-collection">
+          {`Search: ${stacCollection ?? "catalogue default"}`}
+        </p>
+        <p className="muted" data-testid="explorer-openeo-collection">
+          {`openEO job: ${openEOCollection ?? "SENTINEL2_L2A"}`}
+        </p>
         {problem === null ? null : (
           <p className="error" role="alert" data-testid="explorer-error">
             {problem}
@@ -118,17 +131,27 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
         )}
         <div className="explorer-actions">
           <button type="submit" data-testid="explorer-search" disabled={running}>
-            Search Sentinel-2
+            Search scenes
           </button>
           <button
             type="button"
             data-testid="explorer-openeo"
             disabled={running || aoi === null}
-            onClick={onOpenEO}
+            onClick={() => onOpenEO(openEOScript(openEOCollection ?? "SENTINEL2_L2A"))}
           >
             openEO NDVI job…
           </button>
         </div>
+        <details className="explorer-collections">
+          <summary>Browse collections</summary>
+          <CollectionBrowser
+            chosen={chosen}
+            onPick={(source, collection) => {
+              setChosen((current) => ({ ...current, [source]: collection.id }));
+              setProblem(null);
+            }}
+          />
+        </details>
       </form>
     </Panel>
   );

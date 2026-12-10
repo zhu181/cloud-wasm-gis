@@ -329,6 +329,75 @@ header {
   padding: 0.25rem 0.375rem;
 }
 
+.explorer-collections {
+  font-size: 0.75rem;
+}
+
+.explorer-collections > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.collections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+}
+
+.collections-head {
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segmented button {
+  font: inherit;
+  padding: 0.125rem 0.5rem;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  cursor: pointer;
+}
+
+.segmented button[data-selected="true"] {
+  background: #16243a;
+  color: inherit;
+}
+
+.collections-head input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: #0f141a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.125rem 0.375rem;
+}
+
+.collection-rows {
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.row.collection {
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.row.collection.selected {
+  border-color: var(--accent);
+  background: #16243a;
+}
+
 .explorer-actions {
   display: flex;
   flex-wrap: wrap;

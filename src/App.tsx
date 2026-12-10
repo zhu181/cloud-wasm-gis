@@ -335,7 +335,7 @@ export default function App() {
                 setSearch(params);
                 runScript(searchScript(params));
               }}
-              onOpenEO={() => runScript(OPENEO_SCRIPT)}
+              onOpenEO={(script) => runScript(script)}
             />
             <WorkerStatus
               {...workerFacts}

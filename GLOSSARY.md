@@ -75,3 +75,12 @@ _Avoid_: sandbox
 **Milestone**:
 A delivery gate: M1 star chain, M2 custom WASI plugin, M3 openEO job. A later milestone is only specified once its predecessor proves out.
 _Avoid_: phase, sprint, stage
+
+## Collection
+
+A catalogue's dataset entry (Earth Search's `sentinel-2-l2a`, CDSE openEO's
+`SENTINEL2_L2A`). The **Explorer** reads collection *listings* in the page
+(ADR-0014) and only ever uses the id it picked — as `collections: ["…"]` in a
+STAC script or as `load_collection.id` in an openEO one. Items are still
+fetched by the worker; ids are not translated between the two catalogues, since
+their spellings differ and a wrong translation fails silently as "no scenes".
