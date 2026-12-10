@@ -287,6 +287,54 @@ header {
   cursor: pointer;
 }
 
+.row.stac {
+  align-items: center;
+}
+
+.thumb {
+  flex: 0 0 auto;
+  width: 2.5rem;
+  height: 2.5rem;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #0f141a;
+}
+
+.explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.explorer-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.explorer-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.explorer-fields input {
+  font: inherit;
+  color: inherit;
+  background: #0f141a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.25rem 0.375rem;
+}
+
+.explorer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .row.stac:hover {
   border-color: var(--accent);
 }
@@ -408,4 +456,18 @@ button.primary:disabled {
 
 .milestones .id {
   font-family: ui-monospace, Consolas, monospace;
+}
+
+.datum-warning {
+  margin: -0.25rem 0 0;
+  font-size: 0.75rem;
+}
+
+.map-toolbar select {
+  font: inherit;
+  color: inherit;
+  background: #0f141a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.125rem 0.25rem;
 }

@@ -11,31 +11,20 @@ import { useEffect, useRef } from "react";
 import type { BBox } from "../worker/protocol.ts";
 import type { CogLayer, MapLayer, PngLayer } from "./layers.ts";
 import type { CogRenderTarget } from "./render.ts";
+import { BASEMAPS, basemapStyle, type BasemapId } from "./basemaps.ts";
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
-
-const BASEMAP_STYLE = {
-  version: 8 as const,
-  sources: {
-    osm: {
-      type: "raster" as const,
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: "© OpenStreetMap contributors",
-    },
-  },
-  layers: [{ id: "osm", type: "raster" as const, source: "osm" }],
-};
 
 const DRAFT_SOURCE = "bbox-draft";
 
 export interface MapViewProps {
+  basemap: BasemapId;
   drawing: boolean;
   onBbox(bbox: BBox): void;
   layers: MapLayer[];
 }
 
-export function MapView({ drawing, onBbox, layers }: MapViewProps) {
+export function MapView({ basemap, drawing, onBbox, layers }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   /** deck.gl overlay for COG layers: created on first use, replaced never. */
@@ -53,7 +42,7 @@ export function MapView({ drawing, onBbox, layers }: MapViewProps) {
 
     const map = new maplibregl.Map({
       container,
-      style: BASEMAP_STYLE,
+      style: basemapStyle() as maplibregl.StyleSpecification,
       center: [5.4, 52.1], // Netherlands: dense Sentinel-2 coverage for the sample
       zoom: 7,
       attributionControl: { compact: true },
@@ -196,6 +185,25 @@ export function MapView({ drawing, onBbox, layers }: MapViewProps) {
     if (map.isStyleLoaded()) apply();
     else map.once("load", apply);
   }, [layers]);
+
+  // Switching a basemap is a visibility flip over a style that already carries
+  // every basemap, so overlays and the drawing state survive it.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map === null) return;
+    const apply = () => {
+      for (const candidate of BASEMAPS) {
+        if (!map.getLayer(candidate.id)) continue;
+        map.setLayoutProperty(
+          candidate.id,
+          "visibility",
+          candidate.id === basemap ? "visible" : "none",
+        );
+      }
+    };
+    if (map.isStyleLoaded()) apply();
+    else map.once("load", apply);
+  }, [basemap]);
 
   // COG layers go to deck.gl (map/render.ts): the file carries its own
   // georeferencing, so there is nothing to place — the layer reprojects on the

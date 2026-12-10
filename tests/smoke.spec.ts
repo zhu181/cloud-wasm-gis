@@ -81,3 +81,36 @@ test("a configured backend that is broken keeps the paste box, warns once, offer
     consoleErrors.every((line) => line.includes("Failed to load resource") && line.includes("500")),
   ).toBe(true);
 });
+
+// The basemap must be reachable from mainland China without a key, which rules
+// out Tianditu (key) and leaves AMap by default — with its GCJ-02 offset stated
+// rather than hidden (docs/adr/0013-basemap.md).
+test("the basemap defaults to AMap and discloses its datum offset", async ({ page }) => {
+  const consoleErrors = collectErrors(page);
+  await page.goto("/");
+
+  const select = page.getByTestId("basemap");
+  await expect(select).toHaveValue("amap");
+  await expect(page.getByTestId("basemap-warning")).toContainText("GCJ-02");
+
+  // Switching to a WGS84 basemap drops the warning and survives a reload.
+  await select.selectOption("osm");
+  await expect(page.getByTestId("basemap-warning")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("basemap")).toHaveValue("osm");
+
+  expect(consoleErrors).toEqual([]);
+});
+
+// The Explorer is a form over the same search the sample script runs: with no
+// box drawn it says so instead of searching the whole world.
+test("the explorer explains why it cannot search without an AOI", async ({ page }) => {
+  const consoleErrors = collectErrors(page);
+  await page.goto("/");
+
+  await expect(page.getByTestId("explorer-aoi")).toContainText("No box drawn");
+  await page.getByRole("button", { name: "Search Sentinel-2" }).click();
+  await expect(page.getByTestId("explorer-error")).toContainText("Draw a box");
+
+  expect(consoleErrors).toEqual([]);
+});

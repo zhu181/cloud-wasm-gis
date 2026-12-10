@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CodeEditor } from "./editor/CodeEditor.tsx";
-import { OPENEO_SCRIPT, SAMPLE_SCRIPT, SEARCH_SCRIPT, runPrelude } from "./editor/sample.ts";
+import {
+  DEFAULT_SEARCH,
+  OPENEO_SCRIPT,
+  SAMPLE_SCRIPT,
+  runPrelude,
+  searchScript,
+  type SearchParams,
+} from "./editor/sample.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
+import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
 import type { MapLayer } from "./map/layers.ts";
 import { layerProvenance } from "./map/layers.ts";
 import { LoginPanel } from "./shell/LoginPanel.tsx";
 import { PluginPanel } from "./shell/PluginPanel.tsx";
+import { Explorer } from "./shell/Explorer.tsx";
 import { Splitter } from "./shell/Splitter.tsx";
 import { WorkerStatus, type WorkerStatusFacts } from "./shell/WorkerStatus.tsx";
 import { PLUGIN_BUDGET_MS } from "./worker/client.ts";
@@ -16,6 +25,21 @@ import { createWorkerClient } from "./worker/client.ts";
 import type { WorkerClient } from "./worker/client.ts";
 import type { FromWorker, StacItem } from "./worker/protocol.ts";
 import type { BBox } from "./worker/protocol.ts";
+
+const BASEMAP_KEY = "cloud-wasm-gis.basemap";
+
+/** The last basemap this browser picked; AMap unless this machine said otherwise. */
+function readBasemap(): BasemapId {
+  try {
+    const stored = localStorage.getItem(BASEMAP_KEY);
+    if (stored !== null && BASEMAPS.some((candidate) => candidate.id === stored)) {
+      return stored as BasemapId;
+    }
+  } catch {
+    // Private mode: no storage, no memory. The default still applies.
+  }
+  return DEFAULT_BASEMAP;
+}
 
 const milestones = [
   { id: "M1", title: "Star chain", detail: "bbox → STAC → COG → NDVI → render" },
@@ -39,6 +63,9 @@ export default function App() {
   const [logs, setLogs] = useState<string[]>([]);
   const [plugins, setPlugins] = useState<string[]>([]);
   const [hasToken, setHasToken] = useState(false);
+  // What the Explorer last asked for; a drawn box re-runs this, not the default.
+  const [search, setSearch] = useState<SearchParams>(DEFAULT_SEARCH);
+  const [basemap, setBasemap] = useState<BasemapId>(readBasemap);
   const [workerFacts, setWorkerFacts] = useState<WorkerStatusFacts>({
     phase: "booting",
     protocol: null,
@@ -223,7 +250,7 @@ export default function App() {
     selectedRef.current = null;
     setSelectedItemId(null);
     // Stage 1 of the star chain happens on draw: a search, no click required.
-    if (!runningRef.current) runScript(SEARCH_SCRIPT, next);
+    if (!runningRef.current) runScript(searchScript(search), next);
   }
 
   return (
@@ -301,6 +328,15 @@ export default function App() {
                 </p>
               ) : null}
             </div>
+            <Explorer
+              aoi={bbox}
+              running={running}
+              onSearch={(params) => {
+                setSearch(params);
+                runScript(searchScript(params));
+              }}
+              onOpenEO={() => runScript(OPENEO_SCRIPT)}
+            />
             <WorkerStatus
               {...workerFacts}
               plugins={plugins.length}
@@ -360,9 +396,36 @@ export default function App() {
               />{" "}
               Draw AOI
             </label>
+            <label>
+              Basemap
+              <select
+                data-testid="basemap"
+                value={basemap}
+                onChange={(event) => {
+                  const next = event.target.value as BasemapId;
+                  setBasemap(next);
+                  try {
+                    localStorage.setItem(BASEMAP_KEY, next);
+                  } catch {
+                    // Storage is a convenience, not a requirement.
+                  }
+                }}
+              >
+                {BASEMAPS.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             {bbox !== null ? <code>{bbox.map((v) => v.toFixed(3)).join(", ")}</code> : null}
           </div>
-          <MapView drawing={drawing} onBbox={handleBbox} layers={layers} />
+          {basemapById(basemap).warning === undefined ? null : (
+            <p className="muted datum-warning" data-testid="basemap-warning">
+              {basemapById(basemap).warning}
+            </p>
+          )}
+          <MapView basemap={basemap} drawing={drawing} onBbox={handleBbox} layers={layers} />
         </div>
       </div>
     </main>

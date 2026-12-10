@@ -42,6 +42,7 @@ export interface StacResultsProps {
   items: readonly {
     id: string;
     properties: { datetime?: string; "eo:cloud_cover"?: number; platform?: string };
+    assets?: Record<string, { href: string }>;
   }[];
   selectedId: string | null;
   onSelect(id: string): void;
@@ -64,6 +65,17 @@ export function StacResults({ items, selectedId, onSelect }: StacResultsProps) {
                 data-cloud-cover={item.properties["eo:cloud_cover"] ?? ""}
                 onClick={() => onSelect(item.id)}
               >
+                {item.assets?.thumbnail === undefined ? null : (
+                  // CDSE serves the thumbnail presigned; <img> needs no CORS.
+                  <img
+                    className="thumb"
+                    src={item.assets.thumbnail.href}
+                    alt=""
+                    loading="lazy"
+                    width={48}
+                    height={48}
+                  />
+                )}
                 <span className="row-title">{item.id}</span>
                 <span className="row-meta">
                   {typeof item.properties["eo:cloud_cover"] === "number" ? (

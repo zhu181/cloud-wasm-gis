@@ -98,16 +98,39 @@ await ctx.map.addLayer(
 return result;
 `;
 
-/** The search the app runs itself when a bbox is drawn, so results show up
- *  without the user pressing Run (tests/star-chain.spec.ts stage 1). */
-export const SEARCH_SCRIPT = `const scenes = await ctx.stac.search({
-  bbox: AOI,
+/** What the Explorer form collects; also the default the app searches with
+ *  when a bbox is drawn, so results appear without pressing Run. */
+export interface SearchParams {
+  /** STAC datetime interval, "start/end" (either side may be open). */
+  datetime: string;
+  /** Inclusive upper bound on `eo:cloud_cover`, percent. */
+  maxCloud: number;
+  /** How many items to ask for. The scene list shows them all. */
+  limit: number;
+}
+
+export const DEFAULT_SEARCH: SearchParams = {
   datetime: "2024-01-01/2024-12-31",
+  maxCloud: 60,
   limit: 8,
-  query: { "eo:cloud_cover": { lt: 60 } },
+};
+
+/** The script the Explorer runs. The params are spliced in as literals so the
+ *  code in the console is the code that ran — nothing hidden in a prelude. */
+export function searchScript(params: SearchParams): string {
+  return `const scenes = await ctx.stac.search({
+  bbox: AOI,
+  datetime: ${JSON.stringify(params.datetime)},
+  limit: ${JSON.stringify(params.limit)},
+  query: { "eo:cloud_cover": { lt: ${JSON.stringify(params.maxCloud)} } },
 });
 ctx.log.info(\`\${scenes.items.length} scene(s)\`);
 `;
+}
+
+/** The search the app runs itself when a bbox is drawn (tests/star-chain.spec.ts
+ *  stage 1) — the defaults, until the user edits the Explorer form. */
+export const SEARCH_SCRIPT = searchScript(DEFAULT_SEARCH);
 
 /** Prepended to every run: the shell's per-run inputs (M1 bridge — M2 folds
  *  these into ctx state as ctx.state/ctx.selection). */

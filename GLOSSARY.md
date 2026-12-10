@@ -52,6 +52,22 @@ _Avoid_: signed link, auth URL
 The M1 path that proves the prototype: draw a bbox → search Sentinel-2 → fetch COG → compute NDVI → render.
 _Avoid_: demo, happy path, golden path
 
+**Explorer**:
+The form in the left column that turns a date range, a cloud-cover bound and the drawn AOI into a generated `ctx.stac.search` script and runs it. It has no data path of its own: what it runs is what the console shows.
+_Avoid_: browser, catalogue, wizard
+
+**Panel**:
+A collapsible section of the left column (Scenes, Layers, Plugins, Explorer, Worker, Console). Panels scroll under a fixed editor; they never push it off-screen.
+_Avoid_: card, widget, accordion
+
+**Basemap**:
+The background raster under every layer. The default is AMap imagery, chosen for reachability from mainland China without a key (ADR-0013); switching it is a visibility flip, so overlays survive.
+_Avoid_: background, tiles, map style
+
+**Datum offset**:
+The few hundred metres by which GCJ-02 basemap pixels sit from WGS84 coordinates. It is a presentation offset only — layer geometry and every `ctx` number stay WGS84 — and it is stated in the map toolbar whenever such a basemap is selected (ADR-0013).
+_Avoid_: shift, skew, inaccuracy
+
 **Script scope**:
 The `new Function` scope in which a script runs, with dangerous globals shadowed. It is an ergonomics boundary, not a security boundary.
 _Avoid_: sandbox

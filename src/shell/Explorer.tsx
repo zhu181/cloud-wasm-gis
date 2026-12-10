@@ -1,0 +1,135 @@
+// The Explorer: choose what to search for, rather than editing the script to
+// change a date. Submitting writes the search into the editor's language (a
+// generated script) and runs it, so the console shows exactly what was asked —
+// there is no private API between this form and the worker.
+
+import { useState, type FormEvent } from "react";
+import { Panel } from "./Panel.tsx";
+import { DEFAULT_SEARCH, type SearchParams } from "../editor/sample.ts";
+import type { BBox } from "../worker/protocol.ts";
+
+export interface ExplorerProps {
+  aoi: BBox | null;
+  running: boolean;
+  onSearch(params: SearchParams): void;
+  /** Runs the openEO sample: the same AOI, a real batch job on CDSE. */
+  onOpenEO(): void;
+}
+
+/** Split "start/end" into its two dates; an open side becomes "". */
+function split(datetime: string): [string, string] {
+  const [start = "", end = ""] = datetime.split("/");
+  return [start, end];
+}
+
+function join(start: string, end: string): string {
+  return `${start}/${end}`;
+}
+
+function numberIn(value: string, min: number, max: number, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(Math.max(parsed, min), max);
+}
+
+export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
+  const [start, setStart] = useState(() => split(DEFAULT_SEARCH.datetime)[0]);
+  const [end, setEnd] = useState(() => split(DEFAULT_SEARCH.datetime)[1]);
+  const [cloud, setCloud] = useState(String(DEFAULT_SEARCH.maxCloud));
+  const [limit, setLimit] = useState(String(DEFAULT_SEARCH.limit));
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const datetimeIsValid = start === "" || end === "" || start <= end;
+
+  function submit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (aoi === null) {
+      setProblem("Draw a box on the map first — a search needs an area.");
+      return;
+    }
+    if (!datetimeIsValid) {
+      setProblem("The start date is after the end date.");
+      return;
+    }
+    setProblem(null);
+    onSearch({
+      datetime: join(start, end),
+      maxCloud: numberIn(cloud, 0, 100, DEFAULT_SEARCH.maxCloud),
+      limit: Math.round(numberIn(limit, 1, 100, DEFAULT_SEARCH.limit)),
+    });
+  }
+
+  return (
+    <Panel title="Explorer" testId="explorer">
+      <form className="explorer" onSubmit={submit}>
+        <p className="muted" data-testid="explorer-aoi">
+          {aoi === null
+            ? "No box drawn — draw one on the map."
+            : `AOI ${aoi.map((value) => value.toFixed(3)).join(", ")}`}
+        </p>
+        <div className="explorer-fields">
+          <label>
+            From
+            <input
+              type="date"
+              value={start}
+              data-testid="explorer-from"
+              onChange={(event) => setStart(event.target.value)}
+            />
+          </label>
+          <label>
+            To
+            <input
+              type="date"
+              value={end}
+              data-testid="explorer-to"
+              onChange={(event) => setEnd(event.target.value)}
+            />
+          </label>
+          <label>
+            Cloud ≤ %
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              value={cloud}
+              data-testid="explorer-cloud"
+              onChange={(event) => setCloud(event.target.value)}
+            />
+          </label>
+          <label>
+            Scenes
+            <input
+              type="number"
+              min={1}
+              max={100}
+              step={1}
+              value={limit}
+              data-testid="explorer-limit"
+              onChange={(event) => setLimit(event.target.value)}
+            />
+          </label>
+        </div>
+        {problem === null ? null : (
+          <p className="error" role="alert" data-testid="explorer-error">
+            {problem}
+          </p>
+        )}
+        <div className="explorer-actions">
+          <button type="submit" data-testid="explorer-search" disabled={running}>
+            Search Sentinel-2
+          </button>
+          <button
+            type="button"
+            data-testid="explorer-openeo"
+            disabled={running || aoi === null}
+            onClick={onOpenEO}
+          >
+            openEO NDVI job…
+          </button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
