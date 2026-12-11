@@ -309,3 +309,67 @@ describe("proposePlan (the page's path to the same result shape)", () => {
     expect(garbage.envelope).toBe("no markers here");
   });
 });
+
+describe("provenance (design §5: one flag, stated where it is known)", () => {
+  /** Runs a script, answering each ai:complete with `answer` and each layer
+   *  request with an id — the two messages that would otherwise block. */
+  async function runGuarded(
+    code: string,
+    answer: (msg: Extract<FromWorker, { type: "ai:complete" }>) => ToWorker,
+  ): Promise<FromWorker[]> {
+    const out: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => {
+      out.push(msg);
+      if (msg.type === "layer") {
+        bus.handle({
+          type: "layerAdded",
+          runId: msg.runId,
+          layerRequestId: msg.layerRequestId,
+          layerId: "layer-1",
+        });
+      }
+      if (msg.type === "ai:complete") bus.handle(answer(msg));
+    });
+    bus.handle({ type: "run", runId: "r1", code });
+    await terminal(out);
+    return out;
+  }
+
+  const envelope = encodePlan(PLAN);
+  const script = (
+    useAi: boolean,
+  ): string => `${useAi ? `await ctx.ai.writeTask({ bbox: ${JSON.stringify(BBOX)}, goal: "burn scar" });` : ""}
+    return await ctx.map.addLayer("ndvi", { width: 1, height: 1, values: [1] }, { bbox: ${JSON.stringify(BBOX)} });`;
+
+  it("tags the result and the layer when the model answered the run", async () => {
+    const out = await runGuarded(script(true), (msg) => ({
+      type: "ai:response",
+      requestId: msg.requestId,
+      envelope,
+    }));
+    expect(out.find((m) => m.type === "layer")).toMatchObject({ ai: true });
+    expect(out.find((m) => m.type === "result")).toMatchObject({ aiUsed: true });
+  });
+
+  it("says nothing when the model was not asked", async () => {
+    const out = await runGuarded(script(false), (msg) => ({
+      type: "ai:response",
+      requestId: msg.requestId,
+      envelope,
+    }));
+    const layer = out.find((m) => m.type === "layer") ?? {};
+    const result = out.find((m) => m.type === "result") ?? {};
+    expect(layer).not.toHaveProperty("ai");
+    expect(result).not.toHaveProperty("aiUsed");
+  });
+
+  it("does not claim ai when the page refused", async () => {
+    const out = await runGuarded(script(true), (msg) => ({
+      type: "ai:refused",
+      requestId: msg.requestId,
+      reason: "no-consent",
+      status: 403,
+    }));
+    expect(out.find((m) => m.type === "result")).not.toHaveProperty("aiUsed");
+  });
+});

@@ -246,7 +246,10 @@ async function realKernel(): Promise<{
 }
 
 describe("the shipped kernel", () => {
-  it("carries every allowlisted id with the summary we claim", async () => {
+  // Booting the 3.6 MB wasm in a cold runner is 5–6 s under parallel load
+  // (issue #24): the assertion is about the kernel's contents, not about speed,
+  // so it gets a budget that does not turn a slow machine into a red build.
+  it("carries every allowlisted id with the summary we claim", { timeout: 30_000 }, async () => {
     const { kernel } = await realKernel();
     const manifests = await kernel.listManifests();
     const byId = new Map(manifests.map((manifest) => [manifest.id, manifest.summary]));

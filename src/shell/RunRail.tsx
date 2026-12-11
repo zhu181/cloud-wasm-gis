@@ -8,12 +8,14 @@ import { Panel } from "./Panel.tsx";
 
 export interface RunRailProps {
   logs: string[];
+  /** The last run's plan came from the model (design/ai-tools.md §5). */
+  aiUsed?: boolean;
 }
 
 /** Follow the tail only while the reader is already at it. */
 const AT_BOTTOM_PX = 8;
 
-export function RunRail({ logs }: RunRailProps) {
+export function RunRail({ logs, aiUsed = false }: RunRailProps) {
   const preRef = useRef<HTMLPreElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
 
@@ -25,6 +27,11 @@ export function RunRail({ logs }: RunRailProps) {
 
   return (
     <Panel title="Run output" count={logs.length} testId="console" className="run-rail">
+      {aiUsed && (
+        <p className="ai-hint" data-ai="true">
+          This run included a model-written plan.
+        </p>
+      )}
       <pre
         ref={preRef}
         data-empty={logs.length === 0 ? "true" : "false"}

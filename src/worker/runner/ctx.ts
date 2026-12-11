@@ -37,6 +37,9 @@ export interface CtxRunHooks {
   accessToken?: string | null;
   /** Optional thin backend (ADR-0011); the only route for CDSE range reads. */
   backendUrl?: string | null;
+  /** Whether this run has already been answered by the model, for the `ai`
+   *  flag the layer message carries (design/ai-tools.md §5). */
+  aiUsed?: () => boolean;
 }
 
 /** Provenance item for a locally rendered layer (ADR-0005: every layer carries
@@ -93,6 +96,7 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
           // provenance (processed_by "plugin", its local:// assets).
           item: opts?.item ?? localLayerItem(name, bbox),
           name,
+          ...(hooks.aiUsed?.() === true ? { ai: true as const } : {}),
         });
         return ack;
       };

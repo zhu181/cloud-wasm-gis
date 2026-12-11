@@ -207,3 +207,15 @@ how it ships until a key exists.
 
 Slice 1 is the contract; 2–4 are the feature. Nothing ships that requires a key to be *useful* — only to be
 `is_ai: true`.
+
+## 11. What shipping changed
+
+Two mechanism details settled during the build, both narrower than the sketch above:
+
+- **The panel is its own Plan panel beside Explorer**, not a tab strip inside the Explorer panel.
+  One panel shape, no nested panels — the same rule the rest of the left column follows.
+- **Provenance is one optional flag** on the `result` and `layer` messages (`aiUsed` / `ai`), set by the
+  worker where it knows the answer and never re-derived on the page. The Layer panel shows it as a
+  separate `ai` badge beside the data `provenance` badge: where pixels came from and who wrote the
+  script that made them are different questions, and merging them would make the `stac`/`local`
+  badge mean two things at once.

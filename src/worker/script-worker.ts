@@ -24,6 +24,9 @@ export interface ActiveRun {
   layerAcks: Map<string, (layerId: string) => void>;
   /** requestId → resolver for the pending ctx.ai.writeTask promise. */
   aiWaiters: Map<string, (answer: AiAnswer) => void>;
+  /** Set once the model answered this run (design/ai-tools.md §5): it is what
+   *  the result and layer messages say, never a re-derivation. */
+  aiUsed: boolean;
 }
 
 /** ADR-0005 normalisation of a run's final output into a result item. */
@@ -94,6 +97,7 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
         registerAiWaiter: (requestId, resolve) => {
           run.aiWaiters.set(requestId, resolve);
         },
+        aiUsed: () => run.aiUsed,
         plugins,
         accessToken,
         backendUrl,
@@ -107,6 +111,7 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
         item: resultItem(run.runId, value),
         stdout,
         durationMs: performance.now() - startedAt,
+        ...(run.aiUsed ? { aiUsed: true as const } : {}),
       });
     } catch (e) {
       const err = toCtxError(e, "INTERNAL");
@@ -169,6 +174,7 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
             cancelled: false,
             layerAcks: new Map(),
             aiWaiters: new Map(),
+            aiUsed: false,
           };
           active = run;
           void runScript(run, msg.code);
@@ -189,6 +195,7 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
           const resolve = active?.aiWaiters.get(msg.requestId);
           if (resolve) {
             active?.aiWaiters.delete(msg.requestId);
+            if (active !== null) active.aiUsed = true; // provenance, set where it is known
             resolve({ envelope: msg.envelope });
           }
           break;

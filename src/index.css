@@ -718,3 +718,9 @@ button.quiet:disabled {
   font-size: 0.75rem;
   white-space: pre-wrap;
 }
+
+.badge-ai {
+  color: var(--accent);
+  border-color: var(--accent);
+  text-transform: lowercase;
+}

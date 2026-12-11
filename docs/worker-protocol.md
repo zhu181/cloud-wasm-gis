@@ -86,7 +86,8 @@ export type FromWorker =
   | { type: "progress"; runId: RunId; fraction: number; label?: string }
   | { type: "log"; runId: RunId; level: "debug" | "info" | "warn" | "error"; message: string; data?: unknown }
   | { type: "layer"; runId: RunId; layerRequestId: string; payload: LayerPayload; item: StacItem; name: string; style?: unknown }
-  | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number }
+  | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number;
+      aiUsed?: true }                                            // the plan came from the model
   | { type: "error"; runId: RunId; error: ErrorPayload }
   | {
       type: "ai:complete"; // ctx.ai.writeTask; the answer is correlated by requestId
@@ -127,7 +128,7 @@ Semantics, per message:
 | `pluginStarted` | Sent immediately before a plugin's `_start`. `_start` is one synchronous call that no message can interrupt, so this is main's only chance to arm a wall-clock watchdog (`PLUGIN_BUDGET_MS`, default 30 s). It also marks the run as `pluginRunning`, which is what makes `cancel` escalate. |
 | `progress` | `fraction` ∈ [0,1]; already throttled to 10 Hz inside `log.ts` (ctx-api §9). No streaming frames beyond this; backpressure is not needed at v1 scale because runs are serial and the channel is main→UI only. |
 | `log` | `data`, if present, must be structured-cloneable; the runner stringifies anything else before sending. |
-| `layer` | A `ctx.map.addLayer(...)` call. `layerRequestId` correlates the ack. The worker **keeps the promise pending** until `layerAdded` arrives (or the run ends). |
+| `layer` | A `ctx.map.addLayer(...)` call. `layerRequestId` correlates the ack. The worker **keeps the promise pending** until `layerAdded` arrives (or the run ends). Carries `ai: true` when the run had already been answered by the model, and `result` carries `aiUsed: true` for the same reason: one flag, set where the worker knows it (design `docs/design/ai-tools.md` §5), never re-derived downstream. |
 | `result` | Terminal success. `item` is the ADR-0005 normalisation of the run's final output; `stdout` is the merged tool/stdout array for the console pane. |
 | `error` | Terminal failure. Exactly one of `result`/`error` arrives per `runId`; after either, the run is over and the next `run` is accepted. |
 

@@ -121,12 +121,24 @@ export type FromWorker =
       type: "layer";
       runId: RunId;
       layerRequestId: string;
+      // Set when the run had already asked the model before drawing this layer:
+      // the Layer panel marks it `ai` (design/ai-tools.md §5). One flag, one
+      // meaning — provenance of the pixels (`provenance`) stays a separate fact.
+      ai?: true;
       payload: LayerPayload;
       item: StacItem;
       name: string;
       style?: unknown;
     }
-  | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number }
+  | {
+      type: "result";
+      runId: RunId;
+      item: StacItem;
+      stdout: string[];
+      durationMs: number;
+      /** The run's plan came from the model (design/ai-tools.md §5). */
+      aiUsed?: true;
+    }
   | { type: "error"; runId: RunId; error: ErrorPayload }
   // ctx.ai.writeTask (docs/worker-protocol.md §2 `ai:complete`): the worker
   // asks main, because only main knows the origin, the proxy and consent.

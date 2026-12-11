@@ -117,3 +117,9 @@ panel can offer a **resume**: `ctx.openeo.job(id)` plus the status → result �
 layer tail. Resuming never submits; submitting is the only step that spends
 credits. A stored id is not a credential — the token is still memory-only.
 _Avoid_: task, run, handle (for the stored thing)
+## AI-assisted run
+
+A run whose plan came from the model: the worker was answered via `ai:response`, so its `result`
+carries `aiUsed: true` and every layer it draws afterwards carries `ai: true`. The rail says it in
+one sentence and the Layer panel shows an `ai` badge. _Avoid_: generated, auto, smart — the claim is
+narrow, "a model wrote this plan", not "this output is better".

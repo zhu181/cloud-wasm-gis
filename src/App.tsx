@@ -71,6 +71,8 @@ export default function App() {
   // How the previous run settled, for the Run bar's sentence. The duration
   // arrives in the worker's own message; the counts are read live at render.
   const [lastRun, setLastRun] = useState<RunResult | null>(null);
+  /** The last run's plan came from the model — the rail and layers say so. */
+  const [aiUsed, setAiUsed] = useState(false);
   const [plugins, setPlugins] = useState<string[]>([]);
   const [hasToken, setHasToken] = useState(false);
   // Job ids submitted from this browser (ADR-0015): memory of the id, nothing else.
@@ -193,6 +195,7 @@ export default function App() {
             id,
             name: msg.name,
             provenance: layerProvenance(msg.item),
+            ...(msg.ai === true ? { aiPlanned: true as const } : {}),
             bytes: msg.payload.bytes,
             opacity: 1,
             runId: msg.runId,
@@ -218,6 +221,7 @@ export default function App() {
           id,
           name: msg.name,
           provenance: layerProvenance(msg.item),
+          ...(msg.ai === true ? { aiPlanned: true as const } : {}),
           url,
           bbox: msg.payload.bbox,
           opacity: 1,
@@ -232,6 +236,7 @@ export default function App() {
         setRunning(false);
         setRunError(null);
         setLastRun({ status: "ok", ms: msg.durationMs });
+        setAiUsed(msg.aiUsed === true);
         startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setLogs((prev) => [
@@ -258,6 +263,7 @@ export default function App() {
     setRunError(null);
     setLastRun(null);
     setRunning(true);
+    setAiUsed(false); // the last run's provenance, reset where a run begins
     startedAtRef.current = Date.now();
     const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
     setWorkerFacts((prev) => ({
@@ -350,7 +356,7 @@ export default function App() {
               void navigator.clipboard.writeText(logs.join("\n")).catch(() => undefined);
             }}
           />
-          <RunRail logs={logs} />
+          <RunRail logs={logs} aiUsed={aiUsed} />
           <div className="left-scroll">
             <Explorer
               aoi={bbox}
