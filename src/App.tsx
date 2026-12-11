@@ -21,6 +21,10 @@ import { PluginPanel } from "./shell/PluginPanel.tsx";
 import { Explorer } from "./shell/Explorer.tsx";
 import { Splitter } from "./shell/Splitter.tsx";
 import { WorkerStatus, type WorkerStatusFacts } from "./shell/WorkerStatus.tsx";
+import { RunBar } from "./shell/RunBar.tsx";
+import { RunRail } from "./shell/RunRail.tsx";
+import type { RunResult } from "./shell/run-status.ts";
+import { useElapsed } from "./shell/useElapsed.ts";
 import { PLUGIN_BUDGET_MS } from "./worker/client.ts";
 import { clampEditorHeight, clampLeftWidth } from "./shell/resize.ts";
 import { discoverBackend, type BackendConfig } from "./backend-config.ts";
@@ -64,6 +68,9 @@ export default function App() {
   const [drawing, setDrawing] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+  // How the previous run settled, for the Run bar's sentence. The duration
+  // arrives in the worker's own message; the counts are read live at render.
+  const [lastRun, setLastRun] = useState<RunResult | null>(null);
   const [plugins, setPlugins] = useState<string[]>([]);
   const [hasToken, setHasToken] = useState(false);
   // Job ids submitted from this browser (ADR-0015): memory of the id, nothing else.
@@ -93,6 +100,14 @@ export default function App() {
   bboxRef.current = bbox;
   selectedRef.current = selectedItemId;
   runningRef.current = running;
+  // handleMessage only ever sees the first render's closure, so the start time
+  // it needs for an error's duration has to be a ref, not the state above.
+  const startedAtRef = useRef<number | null>(null);
+  const elapsedMs = useElapsed(running, workerFacts.startedAt);
+
+  function sinceRunStart(): number {
+    return startedAtRef.current === null ? 0 : Date.now() - startedAtRef.current;
+  }
 
   useEffect(() => {
     let alive = true;
@@ -118,6 +133,8 @@ export default function App() {
       onWorkerError: (error) => {
         setRunning(false);
         setRunError(error.message);
+        setLastRun({ status: "error", ms: sinceRunStart() });
+        startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "died", runId: null, startedAt: null }));
       },
     });
@@ -214,6 +231,8 @@ export default function App() {
       case "result":
         setRunning(false);
         setRunError(null);
+        setLastRun({ status: "ok", ms: msg.durationMs });
+        startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setLogs((prev) => [
           ...prev.slice(-199),
@@ -223,6 +242,8 @@ export default function App() {
         break;
       case "error":
         setRunning(false);
+        setLastRun({ status: "error", ms: sinceRunStart() });
+        startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setRunError(
           msg.error.hint ? `${msg.error.message} — ${msg.error.hint}` : msg.error.message,
@@ -235,7 +256,9 @@ export default function App() {
     const client = workerRef.current;
     if (client === null || runningRef.current) return;
     setRunError(null);
+    setLastRun(null);
     setRunning(true);
+    startedAtRef.current = Date.now();
     const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
     setWorkerFacts((prev) => ({
       ...prev,
@@ -311,31 +334,24 @@ export default function App() {
               )
             }
           />
+          <RunBar
+            running={running}
+            elapsedMs={elapsedMs}
+            last={lastRun}
+            runError={runError}
+            sceneCount={items.length}
+            layerCount={layers.length}
+            logCount={logs.length}
+            onRun={() => runScript(code)}
+            onSample={() => setCode(OPENEO_SCRIPT)}
+            onClear={() => setLogs([])}
+            onCopy={() => {
+              // Best effort: a clipboard refusal (insecure context) is not worth a dialog.
+              void navigator.clipboard.writeText(logs.join("\n")).catch(() => undefined);
+            }}
+          />
+          <RunRail logs={logs} />
           <div className="left-scroll">
-            <div className="toolbar">
-              <button
-                type="button"
-                className="primary"
-                data-testid="run-button"
-                disabled={running}
-                onClick={() => runScript(code)}
-              >
-                {running ? "Running…" : "Run script"}
-              </button>
-              <button
-                type="button"
-                data-testid="load-openeo-sample"
-                disabled={running}
-                onClick={() => setCode(OPENEO_SCRIPT)}
-              >
-                openEO sample
-              </button>
-              {runError !== null ? (
-                <p className="error" data-testid="run-error" role="alert">
-                  {runError}
-                </p>
-              ) : null}
-            </div>
             <Explorer
               aoi={bbox}
               running={running}
@@ -377,12 +393,6 @@ export default function App() {
                 });
               }}
             />
-            {logs.length > 0 ? (
-              <details className="panel console" data-testid="console">
-                <summary>Console ({logs.length})</summary>
-                <pre>{logs.slice(-40).join("\n")}</pre>
-              </details>
-            ) : null}
           </div>
         </div>
         <Splitter

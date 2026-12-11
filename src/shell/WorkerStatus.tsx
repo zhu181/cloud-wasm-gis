@@ -2,8 +2,8 @@
 // Every field here already exists in memory (client.ts / App.tsx); the panel
 // exists because a 164 s openEO job used to look exactly like a hang.
 
-import { useEffect, useState } from "react";
 import { Panel } from "./Panel.tsx";
+import { useElapsed } from "./useElapsed.ts";
 
 export type WorkerPhase = "booting" | "ready" | "running" | "died";
 
@@ -35,16 +35,7 @@ function seconds(ms: number): string {
 export function WorkerStatus(props: WorkerStatusProps) {
   const { phase, protocol, bootMs, runId, startedAt, plugins, tokenPresent, backendUrl, budgetMs } =
     props;
-  const [now, setNow] = useState(() => Date.now());
-
-  // Tick only while a run is in flight: an idle panel must not wake the tab.
-  useEffect(() => {
-    if (phase !== "running" || startedAt === null) return;
-    const id = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(id);
-  }, [phase, startedAt]);
-
-  const elapsed = phase === "running" && startedAt !== null ? Math.max(0, now - startedAt) : null;
+  const elapsed = useElapsed(phase === "running", startedAt);
 
   return (
     <Panel title="Worker" testId="worker-status">

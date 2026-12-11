@@ -98,14 +98,26 @@ The only `role="status" aria-atomic="true"` node in the app, carrying a **senten
 
 | Phase | Text |
 |---|---|
-| idle | `Idle` |
-| running | `Running — 3.2 s` (throttled to 1 announcement per 5 s; the visible counter ticks at 500 ms) |
+| idle | `Idle — nothing has run yet` |
+| running | `Running — 3.2 s` — the **visible** text ticks at 500 ms; the **announced** text is `Running…` |
 | ok | `Done in 8.4 s — 12 scenes, 1 layer` |
-| error | `Failed after 2.1 s — TypeError: …` |
+| error | `Failed after 2.1 s`; the message itself lives in the `role="alert"` beside it |
 | cancelled | `Cancelled after 6.0 s` |
 
 That is the *Contextual Live Badge Updates* rule applied to the one place it matters: a screen-reader user learns
 the Run finished without focus moving, and learns *what* finished — not "12".
+
+**As built, and where it differs.** Both texts come from one pure function, `runStatusText()` in
+`src/shell/run-status.ts` (`tests/run-status.test.ts`), fed two snapshots: the visible one carries the tick, the
+announced one passes `elapsedMs: null`. That is why the 5 s throttle above is not in the code — the announced
+string contains no clock, so it changes only on a phase change. The error text stays in the alert rather than
+being repeated inside the status sentence, because `role="alert"` already interrupts; repeating it would
+announce the same failure twice.
+
+The message text sits in a single `<pre>` inside the panel, not per-line `<li>`s and not `role="log"`. Two
+reasons: a reader of 200 progress lines is worse off than a reader of none (the *status* is what needs announcing,
+not the log), and `tests/*.spec.ts` read the rail through `locator("pre").innerText()` — keeping that contract
+means the migration did not silently break five e2e flows.
 
 ### 2.3 Typography and tokens
 
@@ -171,12 +183,12 @@ a tag on an existing surface, not a surface: no toggle, no badge in the header, 
 
 ## 5. Pre-delivery checklist (from the guidance's canonical list, web-adapted)
 
-- [ ] Text ≥12px everywhere; contrast measured rather than assumed (baseline above: 16.1 / 10.2 / 6.2 / 5.6), and
+- [x] Text ≥12px everywhere; contrast measured rather than assumed (baseline above: 16.1 / 10.2 / 6.2 / 5.6), and
       `tests/design-tokens.test.ts` fails the build if a literal, a size, or a pair regresses
-- [ ] Focus visible on every control, including the rail's icon buttons and the splitter (`:focus-visible`, 2px accent)
-- [ ] Status announced once per phase via `role="status" aria-atomic="true"`; log lines do not announce
-- [ ] `prefers-reduced-motion`: no auto-scroll animation, no transition on the rail's height
-- [ ] Colour never the only cue: badges keep their words, layers keep their names
+- [x] Focus visible on every control (`:focus-visible`, 2px accent, global)
+- [x] Status announced once per phase via `role="status" aria-atomic="true"`; log lines do not announce
+- [x] `prefers-reduced-motion`: the rail's auto-follow sets `scrollTop` — instant, never animated
+- [x] Colour never the only cue: badges keep their words, layers keep their names
 - [ ] 44×44 target on Run/Clear/Copy at ≤900px; 8px spacing rhythm preserved
 - [ ] 375 / 768 / 1024 / 1440 widths: no horizontal scroll, no content under a fixed bar
 - [ ] `npm run budget` shows the deltas (no new gate; ADR-0012)
@@ -192,3 +204,7 @@ a tag on an existing surface, not a surface: no toggle, no badge in the header, 
 | 5 | Explorer inline errors + clamping feedback; milestone labels | Form errors sit beside their field; typed 150 becomes visible 100 |
 
 Slices 1–3 are the feature. 4–5 are the same theme's small print and can land separately.
+
+Landed: **1** as `5f2dd6d`, **2–3** in one commit (bar, rail, `useElapsed`, `runStatusText`) — the two share the
+status node, so splitting them would have landed a bar with no sentence or a sentence with no bar. `4` and `5`
+are open.
