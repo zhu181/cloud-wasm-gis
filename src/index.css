@@ -611,3 +611,38 @@ button.quiet:disabled {
   border-radius: 6px;
   padding: 0.125rem 0.25rem;
 }
+
+/* The one breakpoint (design/run-rail.md §2.4): on a tablet or a phone the
+   left column and the map stack instead of competing for width. The map keeps
+   the bottom 60vh; editor, bar, rail and panels stack above it in that order.
+   The vertical splitter has nothing left to resize here and is hidden — the
+   element, its aria-label and its keyboard handling stay for wide screens.
+   The app stops being a fixed-height viewport: forty percent of a phone screen
+   cannot hold the 16rem editor plus the bar, the rail and the panels, so the
+   page scrolls and the rail never ends up painted under the map. */
+@media (max-width: 900px) {
+  .app {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) 60vh;
+  }
+
+  .splitter-vertical {
+    display: none;
+  }
+
+  .editor {
+    height: 16rem;
+  }
+
+  /* Touch targets: Run, Clear and Copy are 44×44 at the breakpoint. The bar's
+     8px gap is untouched, so the rhythm stays. */
+  .run-bar button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
