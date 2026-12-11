@@ -277,3 +277,29 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
 - Rate limits per §5; a second deploy pipeline; the map doc's
   "zero self-hosted backend" line gets its amendment note when #1 is next
   touched.
+
+## 7. Model proxy (opt-in)
+
+The Plan panel's Propose tab asks a model for a plan only when a reader allows
+it for the session (design: `docs/design/ai-tools.md`). The request goes to this
+proxy, never to a provider from the page, so the key and the quota stay here.
+
+`POST /api/ai/complete`
+
+```json
+{ "tool": "writeTask", "input": { "bbox": [-71.5, 42.2, -71.2, 42.4], "goal": "burn scar last August" } }
+```
+
+→ `200 { "envelope": "..." }`, where the envelope is exactly the model's text
+including the `BEGIN_GIS_PLAN_V1` … `END_GIS_PLAN_V1` markers. The page decodes
+it with the worker's own validator (`src/ai/envelope.ts`), so a malformed or
+over-long answer fails closed — it is shown as text, never run.
+
+Status codes the page distinguishes: `429` → "quota is spent right now";
+any other non-2xx → "could not produce a plan"; no response at all →
+"did not answer". In each case the page falls back to the naked plan it
+computed locally before asking.
+
+The proxy holds the provider key and the per-user budget; both are deployment
+state, not bundle state. Rate-limit before spending, the same way §1 limits
+asset fetches.

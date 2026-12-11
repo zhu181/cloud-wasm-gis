@@ -355,6 +355,9 @@ export default function App() {
             <Explorer
               aoi={bbox}
               running={running}
+              backendUrl={backend?.backendUrl ?? null}
+              onInsert={(script) => setCode(script)}
+              onRunScript={(script) => runScript(script)}
               onSearch={(params) => {
                 setSearch(params);
                 runScript(searchScript(params));

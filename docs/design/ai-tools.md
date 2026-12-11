@@ -83,7 +83,7 @@ proxy) before `insecure-origin` (a LAN IP is not a secure context) before `no-co
 yes). Each maps to one sentence in the rail, and none of them is an error the script has to catch — a blocked
 gate returns `is_ai: false` with `reason`, and `naked` is still the plan.
 
-**No key, no request.** The model key lives only in the proxy's environment (`{{SECRET_a7f3k2}}`); the page never
+**No key, no request.** The model key lives only in the proxy's environment (the proxy's own environment, never the bundle); the page never
 sees it, never stores it, and `backend-config.json` never carries it. If the key is absent, `POST /api/ai/complete`
 answers `503` and the gate reports `not-configured` on the next call.
 

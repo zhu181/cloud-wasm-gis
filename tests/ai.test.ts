@@ -12,6 +12,9 @@ import {
 } from "../src/worker/runner/ai.ts";
 import { V1_TOOLS } from "../src/worker/runner/kernel.ts";
 import { createWorkerBus } from "../src/worker/script-worker.ts";
+import { proposePlan } from "../src/ai/plan.ts";
+import { planToScript } from "../src/ai/script.ts";
+import { compileScript } from "../src/worker/runner/sandbox.ts";
 
 const BBOX: [number, number, number, number] = [-71.5, 42.2, -71.2, 42.4];
 const isTool = (id: string): boolean => (V1_TOOLS as readonly string[]).includes(id);
@@ -222,3 +225,87 @@ async function waitFor(out: FromWorker[], pred: (m: FromWorker) => boolean): Pro
   }
   throw new Error("message never arrived");
 }
+
+describe("planToScript (design §7 Source tab)", () => {
+  it("renders one ctx.run per step, in order, with notes as comments", () => {
+    const script = planToScript(PLAN, "model");
+    expect(script).toContain("Written by a model — read it before you run it.");
+    expect(script).toContain(
+      'await ctx.run("extract_cog_subset", {"bbox":[-71.5,42.2,-71.2,42.4]});',
+    );
+    expect(script).toContain("// tightest bbox first");
+    expect(script.indexOf("step1")).toBeLessThan(script.indexOf("return {"));
+  });
+
+  it("renders a script the sandbox can compile", () => {
+    expect(() => compileScript(planToScript(PLAN, "naked"))).not.toThrow();
+    expect(() =>
+      compileScript(planToScript(nakedPlan({ bbox: BBOX, goal: "x" }), "naked")),
+    ).not.toThrow();
+  });
+});
+
+describe("proposePlan (the page's path to the same result shape)", () => {
+  const ok = (envelope: string): typeof fetch =>
+    (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({ envelope }),
+      }) as unknown as Response) as typeof fetch;
+
+  it("refuses without calling fetch when the gate is closed", async () => {
+    let called = false;
+    const fetchImpl = (async () => {
+      called = true;
+      return {} as Response;
+    }) as unknown as typeof fetch;
+    const result = await proposePlan(
+      { bbox: BBOX, goal: "x" },
+      { origin: "https://a.example", backendUrl: null, consented: true, fetchImpl },
+    );
+    expect(called).toBe(false);
+    expect(result).toMatchObject({ plan: null, is_ai: false, reason: "not-configured" });
+    expect(result.naked.steps.length).toBe(2);
+  });
+
+  it("decodes a good envelope into is_ai: true", async () => {
+    const result = await proposePlan(
+      { bbox: BBOX, goal: "burn scar" },
+      {
+        origin: "https://a.example",
+        backendUrl: "https://proxy.example",
+        consented: true,
+        fetchImpl: ok(encodePlan(PLAN)),
+      },
+    );
+    expect(result.is_ai).toBe(true);
+    expect(result.reason).toBeUndefined();
+    expect(result.plan?.title).toBe(PLAN.title);
+  });
+
+  it("names a spent quota, an unreachable proxy and a bad decode", async () => {
+    const deps = {
+      origin: "https://a.example",
+      backendUrl: "https://proxy.example",
+      consented: true,
+    };
+    const tooMany = (async () =>
+      ({ ok: false, status: 429, json: async () => ({}) }) as unknown as Response) as typeof fetch;
+    const unreachable = (async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch;
+    expect(
+      await proposePlan({ bbox: BBOX, goal: "x" }, { ...deps, fetchImpl: tooMany }),
+    ).toMatchObject({ plan: null, is_ai: false, reason: "quota" });
+    expect(
+      await proposePlan({ bbox: BBOX, goal: "x" }, { ...deps, fetchImpl: unreachable }),
+    ).toMatchObject({ plan: null, is_ai: false, reason: "unreachable" });
+    const garbage = await proposePlan(
+      { bbox: BBOX, goal: "x" },
+      { ...deps, fetchImpl: ok("no markers here") },
+    );
+    expect(garbage).toMatchObject({ plan: null, is_ai: false, reason: "decode" });
+    expect(garbage.envelope).toBe("no markers here");
+  });
+});
