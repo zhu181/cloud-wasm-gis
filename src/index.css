@@ -315,6 +315,13 @@ header {
   gap: 0.5rem;
 }
 
+.explorer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
 .explorer-fields label {
   display: flex;
   flex-direction: column;
