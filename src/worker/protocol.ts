@@ -97,7 +97,11 @@ export type ToWorker =
   | { type: "run"; runId: RunId; code: string }
   | { type: "plugin"; name: string; wasm: ArrayBuffer } // upload; transferred, kept for the worker's lifetime
   | { type: "cancel"; runId: RunId }
-  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string };
+  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string }
+  // The answer to the worker's `ai:complete` (see FromWorker): a refusal, or
+  // the model's text. The worker decodes it — the tool allowlist is its own.
+  | { type: "ai:response"; requestId: string; envelope: string }
+  | { type: "ai:refused"; requestId: string; reason: string; status: number };
 
 /** Worker → main. */
 export type FromWorker =
@@ -123,7 +127,16 @@ export type FromWorker =
       style?: unknown;
     }
   | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number }
-  | { type: "error"; runId: RunId; error: ErrorPayload };
+  | { type: "error"; runId: RunId; error: ErrorPayload }
+  // ctx.ai.writeTask (docs/worker-protocol.md §2 `ai:complete`): the worker
+  // asks main, because only main knows the origin, the proxy and consent.
+  | {
+      type: "ai:complete";
+      runId: RunId;
+      requestId: string; // not runId: one run may ask twice
+      tool: "writeTask";
+      input: { bbox: BBox; goal: string };
+    };
 
 /**
  * Walks a protocol message and returns every ArrayBuffer reachable from it,

@@ -255,6 +255,30 @@ interface OpenEoApi {
   disconnect(): void;
 }
 
+/** docs/ctx-api.md §5b — model-backed planning, with a deterministic fallback. */
+interface AiPlanStep {
+  tool: V1ToolId; // a kernel tool id, never a URL
+  args: Record<string, unknown>;
+  note?: string; // one line of why, for the Diff tab
+}
+
+interface AiPlan {
+  title: string;
+  steps: AiPlanStep[]; // 1..8, in execution order
+}
+
+interface AiResult {
+  plan: AiPlan | null; // null when the envelope could not be decoded
+  envelope: string; // the model's text, verbatim; "" when no model was called
+  is_ai: boolean; // true only when a model produced `plan`
+  naked: AiPlan; // the deterministic plan; always present
+  reason?: string; // why `plan` is null: a gate reason, or "decode"
+}
+
+interface AiApi {
+  writeTask(input: { bbox: BBox; goal: string }): Promise<AiResult>;
+}
+
 interface Ctx {
   readonly v: 1;
   readonly capabilities: { memoryBudget: number; stac: string; raster: string[] };
@@ -269,6 +293,7 @@ interface Ctx {
   readonly run: RunApi;
   readonly plugin: PluginApi;
   readonly openeo: OpenEoApi;
+  readonly ai: AiApi;
 }
 
 declare global {
@@ -277,6 +302,10 @@ declare global {
 }
 
 export type {
+  AiApi,
+  AiPlan,
+  AiPlanStep,
+  AiResult,
   BBox,
   CogBytes,
   Ctx,

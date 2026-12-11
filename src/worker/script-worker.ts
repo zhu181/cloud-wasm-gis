@@ -7,6 +7,7 @@
 // when this module runs inside a dedicated worker.
 
 import type { ErrorPayload, FromWorker, RunId, StacItem, ToWorker } from "./protocol.ts";
+import type { AiAnswer } from "./runner/ai.ts";
 import { assembleCtx } from "./runner/ctx.ts";
 import { installDoMParserShim } from "./runner/dom.ts";
 import { toCtxError } from "./runner/errors.ts";
@@ -21,6 +22,8 @@ export interface ActiveRun {
   cancelled: boolean;
   /** layerRequestId → resolver for the pending ctx.map.addLayer promise. */
   layerAcks: Map<string, (layerId: string) => void>;
+  /** requestId → resolver for the pending ctx.ai.writeTask promise. */
+  aiWaiters: Map<string, (answer: AiAnswer) => void>;
 }
 
 /** ADR-0005 normalisation of a run's final output into a result item. */
@@ -87,6 +90,9 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
         stdout,
         registerLayerAck: (layerRequestId, resolve) => {
           run.layerAcks.set(layerRequestId, resolve);
+        },
+        registerAiWaiter: (requestId, resolve) => {
+          run.aiWaiters.set(requestId, resolve);
         },
         plugins,
         accessToken,
@@ -158,7 +164,12 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
             });
             break;
           }
-          const run: ActiveRun = { runId: msg.runId, cancelled: false, layerAcks: new Map() };
+          const run: ActiveRun = {
+            runId: msg.runId,
+            cancelled: false,
+            layerAcks: new Map(),
+            aiWaiters: new Map(),
+          };
           active = run;
           void runScript(run, msg.code);
           break;
@@ -171,6 +182,22 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
           if (resolve) {
             active?.layerAcks.delete(msg.layerRequestId);
             resolve(msg.layerId);
+          }
+          break;
+        }
+        case "ai:response": {
+          const resolve = active?.aiWaiters.get(msg.requestId);
+          if (resolve) {
+            active?.aiWaiters.delete(msg.requestId);
+            resolve({ envelope: msg.envelope });
+          }
+          break;
+        }
+        case "ai:refused": {
+          const resolve = active?.aiWaiters.get(msg.requestId);
+          if (resolve) {
+            active?.aiWaiters.delete(msg.requestId);
+            resolve({ reason: msg.reason, status: msg.status });
           }
           break;
         }

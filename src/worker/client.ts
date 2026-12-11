@@ -8,6 +8,7 @@
 // the terminal message the dead worker owed the run and starts a fresh one
 // (worker-protocol §2 "Worker death"; ctx-api §10 rule 6).
 
+import { evaluateAi, readConsent } from "../ai/policy.ts";
 import { collectBuffers } from "./protocol.ts";
 import type { FromWorker, ToWorker } from "./protocol.ts";
 
@@ -129,6 +130,10 @@ export function createWorkerClient(
   };
 
   const handle = (worker: WorkerLike, msg: FromWorker): void => {
+    if (msg.type === "ai:complete") {
+      void answerAi(worker, msg);
+      return; // a request, not an event: the run is still awaiting its answer
+    }
     if (msg.type === "pluginStarted" && active !== null && active.runId === msg.runId) {
       active.pluginRunning = true;
       active.watchdog = setTimeout(() => {
@@ -150,6 +155,60 @@ export function createWorkerClient(
   };
 
   let current: WorkerLike = spawn();
+
+  /** `ctx.ai.writeTask` (design: docs/design/ai-tools.md §3–§4). The gate runs
+   *  here, before any network: main is where origin, proxy and consent live.
+   *  The worker decodes whatever comes back — the tool allowlist is its own. */
+  const answerAi = async (
+    worker: WorkerLike,
+    msg: Extract<FromWorker, { type: "ai:complete" }>,
+  ): Promise<void> => {
+    const origin = typeof location === "undefined" ? "" : location.origin;
+    const policy = evaluateAi({ origin, backendUrl, consented: readConsent() });
+    if (!policy.allowed) {
+      send(worker, {
+        type: "ai:refused",
+        requestId: msg.requestId,
+        reason: policy.reason,
+        status: 403,
+      });
+      return;
+    }
+    try {
+      const res = await fetch(`${backendUrl ?? ""}/api/ai/complete`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tool: msg.tool, input: msg.input }),
+      });
+      if (!res.ok) {
+        send(worker, {
+          type: "ai:refused",
+          requestId: msg.requestId,
+          reason: res.status === 429 ? "quota" : "upstream",
+          status: res.status,
+        });
+        return;
+      }
+      const body = (await res.json()) as { envelope?: unknown };
+      if (typeof body.envelope !== "string") {
+        send(worker, {
+          type: "ai:refused",
+          requestId: msg.requestId,
+          reason: "upstream",
+          status: res.status,
+        });
+        return;
+      }
+      send(worker, { type: "ai:response", requestId: msg.requestId, envelope: body.envelope });
+    } catch {
+      send(worker, {
+        type: "ai:refused",
+        requestId: msg.requestId,
+        reason: "unreachable",
+        status: 0,
+      });
+    }
+  };
 
   return {
     run(code) {
