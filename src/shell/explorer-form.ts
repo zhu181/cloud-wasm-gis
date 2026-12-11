@@ -1,0 +1,84 @@
+// The Explorer's two form rules, pure and unit-tested (tests/explorer-form.test.ts):
+// a date range must not run backwards, and out-of-range numbers are corrected
+// visibly rather than searched silently (docs/design/run-rail.md §2.5).
+//
+// The returned `values` are what the form writes back into its inputs, and
+// `search` is built from those same values — so the search that runs is the one
+// the user can see.
+
+import { DEFAULT_SEARCH, type SearchParams } from "../editor/sample.ts";
+
+export type ExplorerField = "from" | "to" | "cloud" | "limit";
+
+/** One message per offending field, keyed by the field that owns it. */
+export type ExplorerErrors = Partial<Record<ExplorerField, string>>;
+
+/** The form's values as shown, after clamping. */
+export interface ExplorerValues {
+  start: string;
+  end: string;
+  cloud: string;
+  limit: string;
+}
+
+export interface ExplorerInput extends ExplorerValues {
+  collection?: string;
+}
+
+export interface ExplorerCheck {
+  /** Clamped values, to be written back into the inputs. */
+  values: ExplorerValues;
+  /** Field-owned messages; empty when the fields are sound. */
+  errors: ExplorerErrors;
+  /** Offending fields, in focus (and reading) order. */
+  invalid: ExplorerField[];
+  /** The search to run; null while any field is invalid. */
+  search: SearchParams | null;
+}
+
+const DATE_ORDER = "The start date is after the end date.";
+
+/** A number in range, or the fallback when the text is not a number at all. */
+function numberIn(raw: string, min: number, max: number, fallback: number): number {
+  const text = raw.trim();
+  const parsed = text === "" ? Number.NaN : Number(text);
+  const base = Number.isFinite(parsed) ? parsed : fallback;
+  return Math.min(Math.max(base, min), max);
+}
+
+function join(start: string, end: string): string {
+  return `${start}/${end}`;
+}
+
+export function checkExplorer(input: ExplorerInput): ExplorerCheck {
+  const cloud = numberIn(input.cloud, 0, 100, DEFAULT_SEARCH.maxCloud);
+  const limit = Math.round(numberIn(input.limit, 1, 100, DEFAULT_SEARCH.limit));
+  const values: ExplorerValues = {
+    start: input.start,
+    end: input.end,
+    cloud: String(cloud),
+    limit: String(limit),
+  };
+
+  const errors: ExplorerErrors = {};
+  if (values.start !== "" && values.end !== "" && values.start > values.end) {
+    errors.from = DATE_ORDER;
+    errors.to = DATE_ORDER;
+  }
+
+  const invalid: ExplorerField[] = (["from", "to", "cloud", "limit"] as const).filter(
+    (field) => errors[field] !== undefined,
+  );
+
+  const search: SearchParams | null =
+    invalid.length === 0
+      ? {
+          ...(input.collection === undefined ? {} : { collection: input.collection }),
+          datetime: join(values.start, values.end),
+          maxCloud: cloud,
+          limit,
+        }
+      : null;
+
+  return { values, errors, invalid, search };
+}
