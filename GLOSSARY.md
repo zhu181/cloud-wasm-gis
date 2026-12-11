@@ -84,6 +84,22 @@ _Avoid_: sandbox
 A delivery gate: M1 star chain, M2 custom WASI plugin, M3 openEO job. A later milestone is only specified once its predecessor proves out.
 _Avoid_: phase, sprint, stage
 
+**Plan**:
+What `ctx.ai.writeTask` returns inside `AiResult.plan`: a title and up to eight ordered steps, each naming a **Tool** by id with args, never a URL. A Plan is executed only through the script a user reads and inserts; nothing model-generated reaches the evaluator directly.
+_Avoid_: recipe, pipeline, workflow
+
+**Envelope**:
+The model's answer as it arrived, between `BEGIN_GIS_PLAN_V1` / `END_GIS_PLAN_V1` and returned verbatim as `AiResult.envelope`. Plain JSON, not base64, so the Diff tab shows what the model actually wrote — including the malformed output a reader needs to see.
+_Avoid_: payload, response, blob
+
+**Naked plan**:
+The plan the app builds with no model at all — deterministic, same shape, always present as `AiResult.naked`. It is what makes the feature usable with AI switched off, and what the E2E test runs.
+_Avoid_: fallback, default plan, stub (a fallback that looks like a model is a lie)
+
+**Consent gate**:
+The main-side decision before any model call: disabled → not-configured → insecure-origin → no-consent, in that order. It answers as data (`AiResult.reason`), never as a throw, and no key exists outside the **Thin backend**.
+_Avoid_: auth, permission check, feature flag
+
 ## Collection
 
 A catalogue's dataset entry (Earth Search's `sentinel-2-l2a`, CDSE openEO's
