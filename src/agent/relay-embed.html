@@ -6,5 +6,9 @@
   this page from a CLI MCP client, copy the script tag into a LOCAL copy of
   index.html and run `npx -y @mcp-b/webmcp-local-relay@latest` from your MCP
   client's config. Loopback only; see src/agent/README.md for the caveats.
+
+  The `@7` below is the relay major the page is tested against (`tests/mcp.spec.ts`
+  loads the same `dist/browser/embed.js` from node_modules). Both sides must share
+  a major version: bump this tag together with `@mcp-b/webmcp-local-relay`.
 -->
-<script src="https://cdn.jsdelivr.net/npm/@mcp-b/webmcp-local-relay@6/dist/browser/embed.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mcp-b/webmcp-local-relay@7/dist/browser/embed.js"></script>

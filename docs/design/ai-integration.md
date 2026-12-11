@@ -167,7 +167,7 @@ The agent gains no capability a student does not already have. Concretely:
 > relay bridges this page's two tools over `127.0.0.1:9333` to your client's stdio. Keep it loopback-bound, pass
 > `--widget-origin` with this app's origin, and remember that a public page opening a loopback socket may require
 > the Local Network Access permission. Defaults to know: `allowedOrigins` is `*` (so name the origin), 60 s per
-> request, and both sides must share a major version.
+> request, and both sides must share a major version — the tag's `@N` has to match the relay you install.
 
 We do not ship `embed.js`; the `?raw` note above and this paragraph are the entire integration.
 
@@ -179,6 +179,7 @@ We do not ship `embed.js`; the `?raw` note above and this paragraph are the enti
 | Unit | `get_ctx_api` returns the full document; `{section:"stac"}` returns a strict subset that starts at that heading; an unknown section returns the full text. |
 | E2E (Playwright) | On `npm run dev`, `page.evaluate` → `document.modelContext.getTools()` lists exactly `run_script` and `get_ctx_api`; `executeTool(run_script, {script: "<search>"})` resolves with `status:"ok"` and non-empty `layerIds`; a deliberately broken script resolves `status:"error"` and the console shows the same text. This runs on stable Chrome — no agent, no flag. |
 | E2E | Concurrent: start a Run from the Run button, immediately `executeTool(run_script)`, assert `status:"error"` and the message about a run in progress; the human Run still completes. |
+| E2E (standard MCP) | `tests/mcp.spec.ts`: an `@modelcontextprotocol/sdk` client spawns `webmcp-local-relay` over stdio, the page loads the package's own `dist/browser/embed.js`, and `tools/list` contains `run_script` + `get_ctx_api`. A real `run_script` call then lands an NDVI layer. This is the wire Claude Code, Cursor and Windsurf speak — not the page's `document.modelContext`, and not a manual step. |
 | Manual | ChatGPT Desktop against `http://localhost:5173` (site tools): ask for an NDVI layer, confirm the layer, the console lines and the Worker panel agree. |
 
 The Playwright layer is why the polyfill is a dependency and not an afterthought: without it, none of this is

@@ -38,6 +38,8 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@mcp-b/webmcp-local-relay": "^7.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@playwright/test": "^1.58.2",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

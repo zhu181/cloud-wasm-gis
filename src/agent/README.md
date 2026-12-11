@@ -23,3 +23,7 @@ Run button drives. A tool call is a Run in the one worker: no second runtime, no
 > major version.
 
 We do not ship `embed.js`; that snippet and this paragraph are the entire integration.
+
+`tests/mcp.spec.ts` is this paragraph, executable: it starts the relay on stdio with an
+`@modelcontextprotocol/sdk` client, serves the installed package's `embed.js`/`widget.html` from the page's own
+origin, and calls `run_script` until an NDVI layer is on the map.
