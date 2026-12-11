@@ -92,7 +92,8 @@ If that file grows past a comfortable tool result, the fix is a `##`-heading spl
 |---|---|
 | `src/agent/tools.ts` | The two tool definitions and their `execute` bodies. No React, no DOM beyond `document`. |
 | `src/agent/register.ts` | Feature detect, polyfill fallback, `registerTool` calls, `AbortController` kept for the page lifetime. |
-| `src/main.tsx` | One `registerAgentTools()` call after render. Fire-and-forget; failure is logged, never thrown. |
+| `src/App.tsx` | Builds the bridge and calls `registerAgentTools(bridge)` once inside an effect. Fire-and-forget; failure is logged, never thrown. `main.tsx` is untouched: registration lives where the worker is. |
+| `src/agent/relay-embed.html` | The relay `<script>` tag for a local copy of `index.html` (§6). Not shipped. |
 | `src/agent/README.md` | The relay paragraph from §6, kept next to the code that makes it work. |
 
 ### 3.2 The call path

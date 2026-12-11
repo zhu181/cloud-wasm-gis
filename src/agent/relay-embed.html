@@ -1,0 +1,10 @@
+<!--
+  The relay snippet (docs/design/ai-integration.md §6, src/agent/README.md).
+
+  We do not ship this tag: the page must work with no relay, and a CDN script in
+  the deployed bundle would be a dependency on someone else's infra. To drive
+  this page from a CLI MCP client, copy the script tag into a LOCAL copy of
+  index.html and run `npx -y @mcp-b/webmcp-local-relay@latest` from your MCP
+  client's config. Loopback only; see src/agent/README.md for the caveats.
+-->
+<script src="https://cdn.jsdelivr.net/npm/@mcp-b/webmcp-local-relay@6/dist/browser/embed.js"></script>

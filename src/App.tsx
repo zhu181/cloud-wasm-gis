@@ -24,6 +24,8 @@ import { WorkerStatus, type WorkerStatusFacts } from "./shell/WorkerStatus.tsx";
 import { RunBar } from "./shell/RunBar.tsx";
 import { RunRail } from "./shell/RunRail.tsx";
 import type { RunResult } from "./shell/run-status.ts";
+import { registerAgentTools } from "./agent/register.ts";
+import type { AgentBridge, RunOutcome } from "./agent/tools.ts";
 import { useElapsed } from "./shell/useElapsed.ts";
 import { PLUGIN_BUDGET_MS } from "./worker/client.ts";
 import { clampEditorHeight, clampLeftWidth } from "./shell/resize.ts";
@@ -46,6 +48,21 @@ function readBasemap(): BasemapId {
     // Private mode: no storage, no memory. The default still applies.
   }
   return DEFAULT_BASEMAP;
+}
+
+/** One agent tool call's Run, while it is in flight. */
+interface AgentRun {
+  runId: string;
+  logs: string[];
+  layerIds: string[];
+  onLog: (line: string) => void;
+  resolve: (outcome: RunOutcome) => void;
+}
+
+/** A Run's `result` is one item, or a FeatureCollection of them (design §2.1). */
+function countItems(item: StacItem): number {
+  const features = (item as { features?: unknown[] }).features;
+  return Array.isArray(features) ? features.length : 1;
 }
 
 const milestones = [
@@ -103,10 +120,34 @@ export default function App() {
   // handleMessage only ever sees the first render's closure, so the start time
   // it needs for an error's duration has to be a ref, not the state above.
   const startedAtRef = useRef<number | null>(null);
+  // The agent's Run, when one is in flight (docs/design/ai-integration.md §3.2).
+  // One at a time, like the human's: the bridge refuses to start a second.
+  const agentRunRef = useRef<AgentRun | null>(null);
   const elapsedMs = useElapsed(running, workerFacts.startedAt);
 
   function sinceRunStart(): number {
     return startedAtRef.current === null ? 0 : Date.now() - startedAtRef.current;
+  }
+
+  function resolveAgentRun(settle: {
+    status: RunOutcome["status"];
+    stacItems?: number;
+    elapsedMs: number;
+    error?: string;
+  }): void {
+    const pending = agentRunRef.current;
+    if (pending === null) return;
+    agentRunRef.current = null;
+    const outcome: RunOutcome = {
+      runId: pending.runId,
+      status: settle.status,
+      logs: pending.logs,
+      layerIds: pending.layerIds,
+      stacItems: settle.stacItems ?? 0,
+      elapsedMs: settle.elapsedMs,
+    };
+    if (settle.error !== undefined) outcome.error = settle.error;
+    pending.resolve(outcome);
   }
 
   useEffect(() => {
@@ -152,6 +193,50 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Agent tools (docs/design/ai-integration.md §3.4): registered once for the
+  // page's lifetime over the worker the Run button already drives. No second
+  // runtime, no second API — a tool call is a Run. Registration failing only
+  // costs the tools; the page keeps working.
+  useEffect(() => {
+    const bridge: AgentBridge = {
+      run(script, onLog, signal) {
+        return new Promise<RunOutcome>((resolve) => {
+          const client = workerRef.current;
+          const refuse = (error: string, status: RunOutcome["status"] = "error") =>
+            resolve({
+              runId: "",
+              status,
+              logs: [],
+              layerIds: [],
+              stacItems: 0,
+              elapsedMs: 0,
+              error,
+            });
+          if (client === null) return refuse("the worker is not ready");
+          if (runningRef.current) return refuse("a run is already in progress");
+          if (signal.aborted) return refuse("the call was cancelled", "cancelled");
+          const pending: AgentRun = { runId: "", logs: [], layerIds: [], onLog, resolve };
+          agentRunRef.current = pending;
+          const runId = runScript(script);
+          if (runId === null) {
+            agentRunRef.current = null;
+            return refuse("a run is already in progress");
+          }
+          pending.runId = runId;
+          signal.addEventListener("abort", () => client.cancel(runId), { once: true });
+        });
+      },
+      cancel() {
+        workerRef.current?.cancel(agentRunRef.current?.runId ?? "");
+      },
+    };
+    void registerAgentTools(bridge).catch((error: unknown) =>
+      console.warn("agent tools not registered:", error),
+    );
+    // runScript only reads refs and stable setters, like handleMessage above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function handleMessage(msg: FromWorker): void {
     switch (msg.type) {
       case "ready":
@@ -163,7 +248,10 @@ export default function App() {
         }));
         break;
       case "log": {
-        setLogs((prev) => [...prev.slice(-199), `${msg.level}: ${msg.message}`]);
+        const line = `${msg.level}: ${msg.message}`;
+        setLogs((prev) => [...prev.slice(-199), line]);
+        agentRunRef.current?.onLog(line);
+        agentRunRef.current?.logs.push(line);
         const data = msg.data as { kind?: string; items?: unknown; job?: unknown } | undefined;
         if (data?.kind === "stac-items" && Array.isArray(data.items)) {
           const found = data.items as StacItem[];
@@ -199,6 +287,7 @@ export default function App() {
           };
           setLayers((prev) => [...prev, layer]);
           workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
+          agentRunRef.current?.layerIds.push(id);
           break;
         }
         if (msg.payload.kind !== "png") {
@@ -226,9 +315,15 @@ export default function App() {
         setLayers((prev) => [...prev, layer]);
         // The ack is what resolves the worker's ctx.map.addLayer promise.
         workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
+        agentRunRef.current?.layerIds.push(id);
         break;
       }
       case "result":
+        resolveAgentRun({
+          status: "ok",
+          stacItems: countItems(msg.item),
+          elapsedMs: Math.round(msg.durationMs),
+        });
         setRunning(false);
         setRunError(null);
         setLastRun({ status: "ok", ms: msg.durationMs });
@@ -241,6 +336,17 @@ export default function App() {
         ]);
         break;
       case "error":
+        resolveAgentRun(
+          msg.error.code === "CANCELED"
+            ? { status: "cancelled", elapsedMs: sinceRunStart() }
+            : {
+                status: "error",
+                elapsedMs: sinceRunStart(),
+                error: msg.error.hint
+                  ? `${msg.error.message} — ${msg.error.hint}`
+                  : msg.error.message,
+              },
+        );
         setRunning(false);
         setLastRun({ status: "error", ms: sinceRunStart() });
         startedAtRef.current = null;
@@ -252,9 +358,9 @@ export default function App() {
     }
   }
 
-  function runScript(script: string, bboxOverride: BBox | null = bboxRef.current): void {
+  function runScript(script: string, bboxOverride: BBox | null = bboxRef.current): string | null {
     const client = workerRef.current;
-    if (client === null || runningRef.current) return;
+    if (client === null || runningRef.current) return null;
     setRunError(null);
     setLastRun(null);
     setRunning(true);
@@ -266,6 +372,7 @@ export default function App() {
       runId,
       startedAt: Date.now(),
     }));
+    return runId;
   }
 
   function addPlugin(name: string, wasm: ArrayBuffer): void {
