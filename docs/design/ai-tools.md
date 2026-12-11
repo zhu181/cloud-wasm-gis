@@ -208,6 +208,12 @@ how it ships until a key exists.
 Slice 1 is the contract; 2–4 are the feature. Nothing ships that requires a key to be *useful* — only to be
 `is_ai: true`.
 
+### The byte ceiling
+
+A reply longer than `MAX_ENVELOPE_CHARS` (16 000 characters) is refused before it is parsed
+(`reason: "too-large"`). A runaway generation must cost a refusal, not a parse of a megabyte — and
+the cap is checked on the raw text, so no marker scanning or JSON parsing happens first.
+
 ## 11. What shipping changed
 
 Two mechanism details settled during the build, both narrower than the sketch above:
@@ -219,3 +225,24 @@ Two mechanism details settled during the build, both narrower than the sketch ab
   separate `ai` badge beside the data `provenance` badge: where pixels came from and who wrote the
   script that made them are different questions, and merging them would make the `stac`/`local`
   badge mean two things at once.
+
+## 12. Gate checklist — what the code enforces
+
+| Rule | Where it lives | Proven by |
+| --- | --- | --- |
+| Deployment switch beats everything | `src/ai/policy.ts` order | `tests/ai.test.ts` "puts the deployment switch above everything else" |
+| No proxy → no request | same, `not-configured` | "refuses without calling fetch when the gate is closed" |
+| Secure origin only (https / localhost) | `isSecureOrigin` | policy tests incl. `127.0.0.1` and `[::1]` |
+| Session consent, per tab session | `readConsent` / `setConsent`, `sessionStorage` | policy tests |
+| The page never holds a key | gate + `thin-backend.md` §7 | by construction: no key in `config.json`, none in the bundle |
+| Model text cannot name a non-allowlisted tool | `decodeEnvelope(…, isToolId)` + `V1_TOOLS` | "unknown-tool" decode tests |
+| A plan step is human-approved before it runs | Diff → Source → Run | `tests/ai-plan.spec.ts` |
+| A runaway reply is refused unread | `MAX_ENVELOPE_CHARS` | "refuses an oversized reply without reading past the cap" |
+
+Two rules stay on the proxy's side of the line, because the page cannot enforce them: the provider key and the
+per-user budget (`docs/thin-backend.md` §7).
+
+**Prompt injection.** The threat is a page or document that tells the model to emit steps; the defence is not
+a filter, it is the allowlist plus a human between the plan and the run. A plan may only name `V1_TOOLS`, an
+undecodable reply is shown as text and never executed, and every model plan lands in an editable textarea before
+it can run. The eval set (§10) therefore scores *refusals and decodes*, not "did the model resist".

@@ -13,13 +13,17 @@ export const ENVELOPE_FOOTER = "END_GIS_PLAN_V1";
 export const MAX_STEPS = 8;
 /** The goal is user input and travels as data; 200 characters is the cap. */
 export const MAX_GOAL_CHARS = 200;
+/** A model reply above this is refused unread (design §3, the byte ceiling):
+ *  a runaway generation must cost a refusal, not a parse of a megabyte. */
+export const MAX_ENVELOPE_CHARS = 16_000;
 
 export type DecodeFailure =
   | "missing-markers"
   | "invalid-json"
   | "invalid-shape"
   | "unknown-tool"
-  | "too-many-steps";
+  | "too-many-steps"
+  | "too-large";
 
 export type Decoded = { ok: true; plan: AiPlan } | { ok: false; reason: DecodeFailure };
 
@@ -81,6 +85,7 @@ function asPlan(value: unknown, isToolId: (id: string) => boolean): Decoded {
  * kernel allowlist; an envelope that names anything else is not a plan.
  */
 export function decodeEnvelope(text: string, isToolId: (id: string) => boolean): Decoded {
+  if (text.length > MAX_ENVELOPE_CHARS) return { ok: false, reason: "too-large" };
   const body = extractBody(text);
   if (body === null) return { ok: false, reason: "missing-markers" };
   let parsed: unknown;

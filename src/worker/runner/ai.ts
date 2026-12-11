@@ -15,6 +15,7 @@ import { MAX_GOAL_CHARS, decodeEnvelope, nakedPlan } from "../../ai/envelope.ts"
 export {
   ENVELOPE_FOOTER,
   ENVELOPE_HEADER,
+  MAX_ENVELOPE_CHARS,
   MAX_GOAL_CHARS,
   MAX_STEPS,
   decodeEnvelope,

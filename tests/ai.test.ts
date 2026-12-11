@@ -5,6 +5,7 @@ import type { FromWorker, ToWorker } from "../src/worker/protocol.ts";
 import {
   ENVELOPE_FOOTER,
   ENVELOPE_HEADER,
+  MAX_ENVELOPE_CHARS,
   MAX_GOAL_CHARS,
   decodeEnvelope,
   encodePlan,
@@ -307,6 +308,16 @@ describe("proposePlan (the page's path to the same result shape)", () => {
     );
     expect(garbage).toMatchObject({ plan: null, is_ai: false, reason: "decode" });
     expect(garbage.envelope).toBe("no markers here");
+  });
+});
+
+describe("the byte ceiling (design §3)", () => {
+  it("refuses an oversized reply without reading past the cap", () => {
+    const fat = encodePlan({
+      title: "x".repeat(MAX_ENVELOPE_CHARS),
+      steps: PLAN.steps,
+    });
+    expect(decodeEnvelope(fat, isTool)).toEqual({ ok: false, reason: "too-large" });
   });
 });
 
