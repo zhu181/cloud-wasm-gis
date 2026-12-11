@@ -38,15 +38,18 @@ Four separate failures, each checkable against the guidance above:
 | 1 | The output lives **inside** `.left-scroll`, below Explorer, Jobs, Worker, STAC results, Layers, Plugins, Login — so the first run pushes it below the fold | `src/App.tsx` `.left-scroll` structure | *Real-Time Monitor + Terminal*: the terminal is the instrument, not a footnote |
 | 2 | It is collapsed to `Console (12)` and renders nothing before a run | `<details>` + `logs.length > 0` | *Submit Feedback*: loading → success/error must be visible |
 | 3 | 11px muted mono for the only diagnostic text on the page | `.console pre { font-size: 0.6875rem }` | Typography floor: **no body text below 12px** |
-| 4 | The count badge fails contrast: `--muted #8b949e` on `--border #30363d` = **3.9:1 at 11px** | `.panel-count` | 4.5:1 for text under 18.66px |
+| 4 | Every panel's count badge and every status word render at 11px too | `.panel-count`, `.badge` | same floor |
+
+Contrast was **measured, not assumed** — the existing palette passes: `--text`/`--bg` **16.1:1**, `--text`/`--border`
+**10.2:1**, `--muted`/`--bg` **6.2:1**, `--muted`/`--panel` **5.6:1**. The failing axis is size, not colour.
 
 `src/shell/WorkerStatus.tsx:5-6` already names the symptom this design fixes: *"a 164 s openEO job used to look
 exactly like a hang"*. A panel that has to exist because the primary surface is unreadable is the finding.
 
 Secondary, same theme:
 
-- **Six raw hexes outside the token block** (`#0f141a`, `#16243a`, `#1f6feb`, `#2f81f7`, `#ff7b72`, `#7ee787`) —
-  tokens exist (`:root`) and components bypass them, so nothing can be retuned in one place.
+- **Seven raw hexes** outside the token block (`#0f141a`, `#16243a`, `#1f6feb`, `#2f81f7`, `#ff7b72`, `#7ee787`,
+  `#fff`) — tokens exist (`:root`) and components bypass them, so nothing can be retuned in one place.
 - **No `@media` query in the entire stylesheet.** At 768px the left column keeps `minmax(22rem, 34%)` and the map
   gets ~400px; at 375px the grid overflows horizontally.
 - **The header milestones strip hides its own content** (`display: none` on `.detail` and `.status`), leaving a row
@@ -109,7 +112,10 @@ the Run finished without focus moving, and learns *what* finished — not "12".
 - Floor of **12px** for all text (console, badges, counts, row meta). Two places move: `.console pre` and
   `.panel-count` / `.badge`.
 - `.panel-count` becomes `--text` on `--border` (**10.2:1**) instead of muted-on-border (3.9:1).
-- Six raw hexes become tokens, so a retune is one block:
+- `.panel-count` needs no colour change: it already inherits `--text` on `--border` (10.2:1). Its sibling
+  failure was size, and that is what moves.
+- Seven raw hexes become tokens, so a retune is one block (and `#fff` becomes `--on-primary`, because a primary
+  button's label is a pair, not a constant):
 
 ```css
 --surface-sunken: #0f141a;   /* row, input, select backgrounds */
@@ -165,7 +171,8 @@ a tag on an existing surface, not a surface: no toggle, no badge in the header, 
 
 ## 5. Pre-delivery checklist (from the guidance's canonical list, web-adapted)
 
-- [ ] Text ≥12px everywhere; measured contrast ≥4.5:1 for `--text` and `--muted` on `--bg`, `--panel`, `--border`
+- [ ] Text ≥12px everywhere; contrast measured rather than assumed (baseline above: 16.1 / 10.2 / 6.2 / 5.6), and
+      `tests/design-tokens.test.ts` fails the build if a literal, a size, or a pair regresses
 - [ ] Focus visible on every control, including the rail's icon buttons and the splitter (`:focus-visible`, 2px accent)
 - [ ] Status announced once per phase via `role="status" aria-atomic="true"`; log lines do not announce
 - [ ] `prefers-reduced-motion`: no auto-scroll animation, no transition on the rail's height

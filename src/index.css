@@ -5,6 +5,14 @@
   --text: #e6edf3;
   --muted: #8b949e;
   --accent: #58a6ff;
+  /* Colour literals live here and nowhere else (tests/design-tokens.test.ts). */
+  --surface-sunken: #0f141a;
+  --surface-selected: #16243a;
+  --primary: #1f6feb;
+  --primary-border: #2f81f7;
+  --on-primary: #ffffff;
+  --danger: #ff7b72;
+  --ok: #7ee787;
 
   color-scheme: dark;
   font:
@@ -231,7 +239,7 @@ header {
   padding: 0 0.375rem;
   border-radius: 999px;
   background: var(--border);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   text-align: center;
 }
 
@@ -280,7 +288,7 @@ header {
   padding: 0.375rem 0.5rem;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #0f141a;
+  background: var(--surface-sunken);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -297,7 +305,7 @@ header {
   height: 2.5rem;
   object-fit: cover;
   border-radius: 4px;
-  background: #0f141a;
+  background: var(--surface-sunken);
 }
 
 .explorer {
@@ -323,7 +331,7 @@ header {
 .explorer-fields input {
   font: inherit;
   color: inherit;
-  background: #0f141a;
+  background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.25rem 0.375rem;
@@ -368,7 +376,7 @@ header {
 }
 
 .segmented button[data-selected="true"] {
-  background: #16243a;
+  background: var(--surface-selected);
   color: inherit;
 }
 
@@ -377,7 +385,7 @@ header {
   min-width: 0;
   font: inherit;
   color: inherit;
-  background: #0f141a;
+  background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.125rem 0.375rem;
@@ -395,7 +403,7 @@ header {
 
 .row.collection.selected {
   border-color: var(--accent);
-  background: #16243a;
+  background: var(--surface-selected);
 }
 
 .explorer-actions {
@@ -410,7 +418,7 @@ header {
 
 .row.selected {
   border-color: var(--accent);
-  background: #16243a;
+  background: var(--surface-selected);
 }
 
 .row.layer,
@@ -467,13 +475,13 @@ header {
   padding: 0 0.35rem;
   border-radius: 999px;
   border: 1px solid var(--border);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .badge-local {
-  color: #7ee787;
+  color: var(--ok);
 }
 
 .badge-stac {
@@ -483,9 +491,9 @@ header {
 button.primary {
   padding: 0.4rem 0.9rem;
   border-radius: 6px;
-  border: 1px solid #2f81f7;
-  background: #1f6feb;
-  color: #fff;
+  border: 1px solid var(--primary-border);
+  background: var(--primary);
+  color: var(--on-primary);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -498,7 +506,7 @@ button.primary:disabled {
 
 .error {
   margin: 0;
-  color: #ff7b72;
+  color: var(--danger);
   font-family: ui-monospace, Consolas, monospace;
   font-size: 0.75rem;
 }
@@ -507,7 +515,7 @@ button.primary:disabled {
   margin: 0.5rem 0 0;
   max-height: 12rem;
   overflow: auto;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   color: var(--muted);
   white-space: pre-wrap;
 }
@@ -535,7 +543,7 @@ button.primary:disabled {
 .map-toolbar select {
   font: inherit;
   color: inherit;
-  background: #0f141a;
+  background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.125rem 0.25rem;
