@@ -102,6 +102,14 @@ export function AiPanel({ aoi, backendUrl, running, onInsert, onRun }: AiPanelPr
         ))}
       </div>
 
+      {/* The verdict lives below the tabs, not inside one: it explains why the
+          plan you are looking at is the plan you are looking at, on any tab. */}
+      {reason !== null && reason !== "decode" && (
+        <p className="ai-verdict" data-testid="ai-verdict">
+          {REASON_TEXT[reason]}
+        </p>
+      )}
+
       {tab === "propose" && (
         <div className="rows">
           <label className="ai-goal">
