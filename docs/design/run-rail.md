@@ -1,0 +1,187 @@
+# Explorer UI Improvement — The Run Rail
+
+| Item | Value |
+| --- | --- |
+| Document status | Design final (ready to enter implementation) |
+| Positioning | Make what the app *does* readable; do not reskin it |
+| Guidance | `ui-ux-pro-max`: product = *GIS / Web Map Dashboard* (Data-Dense Dashboard + Minimalism & Swiss; **Map-First + Layer Panel + Linked List**; muted basemap + **one** UI accent + colourblind-safe ramps) and *Developer Tool / IDE* (Real-Time Monitor + **Terminal**) |
+| Existing constraints | ADR-0001/0013 (MapLibre basemap), ADR-0012 (budget measured, not gated), ADR-0017 (agent tools use this surface) |
+| Generated | 2026-12-11 |
+
+---
+
+## 1. The problem, stated with evidence
+
+The page's whole claim is "watch a GIS analysis run in your browser". The output of that analysis is an
+11px grey `<details>` at the bottom of a scrolling column, collapsed by default, and absent until the first log
+line arrives:
+
+```tsx
+// src/App.tsx — inside .left-scroll, after eight sibling panels
+{logs.length > 0 ? (
+  <details className="panel console" data-testid="console">
+    <summary>Console ({logs.length})</summary>
+    <pre>{logs.slice(-40).join("\n")}</pre>
+  </details>
+) : null}
+```
+
+```css
+/* src/index.css */
+.console pre { font-size: 0.6875rem; color: var(--muted); max-height: 12rem; }
+```
+
+Four separate failures, each checkable against the guidance above:
+
+| # | Failure | Evidence | Rule broken |
+|---|---|---|---|
+| 1 | The output lives **inside** `.left-scroll`, below Explorer, Jobs, Worker, STAC results, Layers, Plugins, Login — so the first run pushes it below the fold | `src/App.tsx` `.left-scroll` structure | *Real-Time Monitor + Terminal*: the terminal is the instrument, not a footnote |
+| 2 | It is collapsed to `Console (12)` and renders nothing before a run | `<details>` + `logs.length > 0` | *Submit Feedback*: loading → success/error must be visible |
+| 3 | 11px muted mono for the only diagnostic text on the page | `.console pre { font-size: 0.6875rem }` | Typography floor: **no body text below 12px** |
+| 4 | The count badge fails contrast: `--muted #8b949e` on `--border #30363d` = **3.9:1 at 11px** | `.panel-count` | 4.5:1 for text under 18.66px |
+
+`src/shell/WorkerStatus.tsx:5-6` already names the symptom this design fixes: *"a 164 s openEO job used to look
+exactly like a hang"*. A panel that has to exist because the primary surface is unreadable is the finding.
+
+Secondary, same theme:
+
+- **Six raw hexes outside the token block** (`#0f141a`, `#16243a`, `#1f6feb`, `#2f81f7`, `#ff7b72`, `#7ee787`) —
+  tokens exist (`:root`) and components bypass them, so nothing can be retuned in one place.
+- **No `@media` query in the entire stylesheet.** At 768px the left column keeps `minmax(22rem, 34%)` and the map
+  gets ~400px; at 375px the grid overflows horizontally.
+- **The header milestones strip hides its own content** (`display: none` on `.detail` and `.status`), leaving a row
+  of bare ids — `M1 M2 M3` with no labels.
+
+## 2. The design: promote the console to a Run rail
+
+Fixed order in the left column, top to bottom — the editor, the action, the result, then everything browsable:
+
+```
+┌─────────────────────────────── left ──────────────────────────────┐
+│  CodeEditor                                     (fixed height)   │
+│  ───────────────────────────────────────────────────────────────  │
+│  RunBar   [Run script ⌘⏎]  [openEO sample]      status: Idle      │  ← live status, one region
+│  ───────────────────────────────────────────────────────────────  │
+│  RunRail  role=log  ── scrolls, auto-stick to bottom ──           │  ← last 200 lines, 12px mono
+│           10:31:04  searching stac  sentinel-2-l2a                │
+│           10:31:06  12 items, cloud ≤ 20%                         │
+│           10:31:11  ndvi ok → layer "NDVI" (840 ms)               │
+│  ───────────────────────────────────────────────────────────────  │
+│  .left-scroll   Explorer · Jobs · Worker · STAC · Layers · …      │  ← scrolls, unchanged
+└───────────────────────────────────────────────────────────────────┘
+```
+
+`src/App.tsx`'s Run button, its `run-error` alert, the sample button and the console move into two new components
+(`src/shell/RunBar.tsx`, `src/shell/RunRail.tsx`). Nothing else moves; `data-testid="console"` stays on the rail so
+existing tests keep passing.
+
+### 2.1 The rail
+
+- `<section aria-label="Run output">` + `role="log"`, `aria-live="off"` on the line list (the status node, not each
+  line, is what gets announced — forty live regions is the classic mistake this avoids).
+- 12px `/1.5` mono, `--text` for the newest line, `--muted` for history, **tabular numbers**. No webfont: the
+  existing `ui-monospace, Consolas` stack is kept — this repo pins and vendors everything, and a CDN font would be
+  the first unpinned asset in the page.
+- Height `clamp(6rem, 18vh, 12rem)`, resizable by the existing `Splitter` pattern (reuse, do not invent).
+- Auto-scroll only while the user is at the bottom (sticky-scroll): scrolling up pins the view; a "jump to latest"
+  affordance appears instead of yanking the user back.
+- Empty state: one muted line — *"Run a script to see its output here."* (A surface that explains itself beats one
+  that disappears.)
+- `Clear` and `Copy` are icon buttons with `aria-label` and a visible focus ring; 44×44 hit area on touch.
+
+### 2.2 The bar: one live status, announced
+
+The only `role="status" aria-atomic="true"` node in the app, carrying a **sentence**, never a bare number:
+
+| Phase | Text |
+|---|---|
+| idle | `Idle` |
+| running | `Running — 3.2 s` (throttled to 1 announcement per 5 s; the visible counter ticks at 500 ms) |
+| ok | `Done in 8.4 s — 12 scenes, 1 layer` |
+| error | `Failed after 2.1 s — TypeError: …` |
+| cancelled | `Cancelled after 6.0 s` |
+
+That is the *Contextual Live Badge Updates* rule applied to the one place it matters: a screen-reader user learns
+the Run finished without focus moving, and learns *what* finished — not "12".
+
+### 2.3 Typography and tokens
+
+- Floor of **12px** for all text (console, badges, counts, row meta). Two places move: `.console pre` and
+  `.panel-count` / `.badge`.
+- `.panel-count` becomes `--text` on `--border` (**10.2:1**) instead of muted-on-border (3.9:1).
+- Six raw hexes become tokens, so a retune is one block:
+
+```css
+--surface-sunken: #0f141a;   /* row, input, select backgrounds */
+--surface-selected: #16243a; /* selected row, segmented toggle */
+--primary: #1f6feb;
+--primary-border: #2f81f7;
+--danger: #ff7b72;
+--ok: #7ee787;
+```
+
+One accent (`#58a6ff` for focus and selection borders), exactly as the GIS product profile prescribes: **muted
+basemap, one UI accent, colourblind-safe ramps**. Status is never colour alone — every badge keeps its word
+(`local` / `stac`), and layers get a swatch **plus** their name.
+
+### 2.4 Responsive: the missing breakpoint
+
+The app is a desktop tool, but "open it on a tablet and show someone" is how it gets demonstrated. Two rules:
+
+```css
+@media (max-width: 900px) {
+  .workspace { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 60vh; }
+  .splitter-vertical { display: none; }
+  .editor { height: 16rem; }
+}
+```
+
+Editor and rail stack above the panels; the map takes the bottom 60vh; the vertical splitter has nothing left to
+resize and is hidden (its `aria-label` and keyboard support stay for wide screens).
+
+### 2.5 Two small corrections in the same pass
+
+- **Explorer errors go next to the field that owns them.** Today one `<p role="alert">` sits below the whole form
+  (`src/shell/Explorer.tsx`), so "The start date is after the end date" is not adjacent to either date input. Add
+  `aria-describedby` on the offending input, keep the form-level alert for the AOI case, and focus the first invalid
+  field on submit. Silent clamping (`numberIn`) also gets fixed: write the clamped value back so the user sees
+  `Cloud ≤ %` become `100`, not a different search than the one they typed.
+- **Milestones say what they are.** Either label each id (`M1 Catalogue`) or drop the strip; hiding `.detail` and
+  `.status` while keeping the strip is the one outcome nobody wants. Status is a word (`done` / `next`), not a dot.
+
+## 3. Why not a reskin
+
+The design-system search returned a *Dark Mode (OLED)* style with a slate palette (`#0F172A`, green CTA). Adopting
+it would (a) break ADR-0013's muted-basemap premise — our accent sits *under* the map, not beside it, and (b) churn
+542 lines of CSS for zero information gain. The verified product fit — data-dense, map-first, one accent, terminal
+as instrument — is what this document implements. What the palette search *did* contribute is the discipline:
+12px floor, 4.5:1 measured rather than assumed, one accent, colour never alone.
+
+## 4. Provenance (the seam with ADR-0017)
+
+ADR-0017 forbids a new panel, and agent-triggered Runs must still be visible. The rail carries a one-word tag on
+the run's first line — `you` or `agent` — written by whatever started the Run (`run-rail`'s `origin` prop). That is
+a tag on an existing surface, not a surface: no toggle, no badge in the header, no "AI" chrome.
+
+## 5. Pre-delivery checklist (from the guidance's canonical list, web-adapted)
+
+- [ ] Text ≥12px everywhere; measured contrast ≥4.5:1 for `--text` and `--muted` on `--bg`, `--panel`, `--border`
+- [ ] Focus visible on every control, including the rail's icon buttons and the splitter (`:focus-visible`, 2px accent)
+- [ ] Status announced once per phase via `role="status" aria-atomic="true"`; log lines do not announce
+- [ ] `prefers-reduced-motion`: no auto-scroll animation, no transition on the rail's height
+- [ ] Colour never the only cue: badges keep their words, layers keep their names
+- [ ] 44×44 target on Run/Clear/Copy at ≤900px; 8px spacing rhythm preserved
+- [ ] 375 / 768 / 1024 / 1440 widths: no horizontal scroll, no content under a fixed bar
+- [ ] `npm run budget` shows the deltas (no new gate; ADR-0012)
+
+## 6. Milestones
+
+| # | Slice | Done when |
+|---|---|---|
+| 1 | Tokens + typography floor + `.panel-count` contrast | Grep finds no raw hex outside `:root`; 11px is gone |
+| 2 | `RunBar` + `RunRail`, console markup migrated | A run's first log line is visible without scrolling; `data-testid="console"` unchanged |
+| 3 | Live status node, sticky scroll, Clear/Copy | Screen-reader pass announces each phase exactly once |
+| 4 | `@media (max-width: 900px)` layout | 768px and 375px screenshots show a stacked, usable page |
+| 5 | Explorer inline errors + clamping feedback; milestone labels | Form errors sit beside their field; typed 150 becomes visible 100 |
+
+Slices 1–3 are the feature. 4–5 are the same theme's small print and can land separately.
