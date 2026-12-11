@@ -37,7 +37,7 @@ export function RunBar(props: RunBarProps) {
     <div className="run-bar">
       <button
         type="button"
-        className="primary"
+        className="primary bar-action"
         data-testid="run-button"
         disabled={running}
         onClick={onRun}
@@ -57,12 +57,18 @@ export function RunBar(props: RunBarProps) {
         {visible}
       </span>
       <span className="run-bar-tools">
-        <button type="button" className="quiet" disabled={logCount === 0} onClick={onCopy}>
+        <button
+          type="button"
+          className="quiet bar-action"
+          data-testid="copy-logs"
+          disabled={logCount === 0}
+          onClick={onCopy}
+        >
           Copy
         </button>
         <button
           type="button"
-          className="quiet"
+          className="quiet bar-action"
           disabled={logCount === 0}
           data-testid="clear-logs"
           onClick={onClear}

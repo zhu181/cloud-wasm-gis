@@ -322,6 +322,11 @@ header {
   min-width: 0;
 }
 
+/* One date-order message, described by both date inputs, spans the pair. */
+.explorer-fields .error {
+  grid-column: 1 / -1;
+}
+
 .explorer-fields label {
   display: flex;
   flex-direction: column;
@@ -633,7 +638,8 @@ button.quiet:disabled {
     grid-template-rows: minmax(0, 1fr) 60vh;
   }
 
-  .splitter-vertical {
+  .splitter-vertical,
+  .splitter-horizontal {
     display: none;
   }
 
@@ -641,9 +647,23 @@ button.quiet:disabled {
     height: 16rem;
   }
 
-  /* Touch targets: Run, Clear and Copy are 44×44 at the breakpoint. The bar's
-     8px gap is untouched, so the rhythm stays. */
-  .run-bar button {
+  /* Nine panels are taller than any phone: bound the scrolling area so the
+     map stays a predictable 60vh row below it instead of several viewports
+     away. A bounded stack also keeps the rail's first line on screen. */
+  .left-scroll {
+    max-height: 40vh;
+  }
+
+  /* The row is exactly 60vh here; the desktop minimum would refuse to shrink
+     on a short viewport and push the map out of its own row. */
+  .map {
+    min-height: 0;
+  }
+
+  /* Touch targets: Run, Clear and Copy are 44×44 at the breakpoint, not every
+     button in the bar (the openEO sample stays an ordinary button). The 8px
+     gap is untouched, so the rhythm stays. */
+  .run-bar .bar-action {
     min-width: 44px;
     min-height: 44px;
   }

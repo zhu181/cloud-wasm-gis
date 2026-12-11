@@ -1,6 +1,10 @@
 // Issue #27 / docs/design/run-rail.md §2.4: the stylesheet's first breakpoint.
 // Evidence, not assertion — each width is laid out by a real browser and the
 // numbers (scrollWidth, bounding boxes, computed height) are read back.
+//
+// Reachability is not layout: nothing here scrolls the page into position
+// before measuring. The map may sit below the fold on a phone, but the order,
+// the bounds and the absence of overlap are asserted where the document puts it.
 
 import { expect, test, type Page } from "@playwright/test";
 
@@ -26,35 +30,42 @@ async function box(page: Page, selector: string) {
   return found ?? { x: -1, y: -1, width: 0, height: 0 };
 }
 
+/** Viewport and document metrics, reached structurally (no DOM lib here). */
+async function metrics(page: Page) {
+  return page.evaluate(() => {
+    const browser = globalThis as unknown as {
+      innerWidth: number;
+      innerHeight: number;
+      document: { documentElement: { scrollWidth: number; scrollHeight: number } };
+    };
+    return {
+      scrollWidth: browser.document.documentElement.scrollWidth,
+      scrollHeight: browser.document.documentElement.scrollHeight,
+      innerWidth: browser.innerWidth,
+      innerHeight: browser.innerHeight,
+    };
+  });
+}
+
 for (const { width, height, label } of WIDTHS) {
-  test(`${width}px (${label}): no horizontal scroll, rail and map both visible`, async ({
+  test(`${width}px (${label}): no horizontal scroll, rail, status and map visible`, async ({
     page,
   }) => {
     await open(page, width, height);
 
-    // This file compiles under the node tsconfig, which has no DOM lib: reach
-    // the browser globals structurally, as tests/mcp.spec.ts does.
-    const metrics = await page.evaluate(() => {
-      const browser = globalThis as unknown as {
-        innerWidth: number;
-        document: { documentElement: { scrollWidth: number } };
-      };
-      return {
-        scrollWidth: browser.document.documentElement.scrollWidth,
-        innerWidth: browser.innerWidth,
-      };
-    });
-    expect(metrics.scrollWidth, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(
-      metrics.innerWidth,
+    const page_ = await metrics(page);
+    expect(page_.scrollWidth, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(
+      page_.innerWidth,
     );
 
-    // The rail is the run's output surface; the map is the product.
-    const rail = page.getByTestId("console");
-    await expect(rail).toBeVisible();
+    // The rail is the run's output surface and the status is its sentence.
+    await expect(page.getByTestId("console")).toBeVisible();
+    await expect(page.locator(".run-status")).toBeVisible();
     await expect(page.getByTestId("map")).toBeVisible();
 
     for (const [name, selector] of [
       ["rail", '[data-testid="console"]'],
+      ["status", ".run-status"],
       ["map", '[data-testid="map"]'],
     ] as const) {
       const found = await box(page, selector);
@@ -69,22 +80,16 @@ for (const { width, height, label } of WIDTHS) {
       expect(map.y + map.height, `map sits below the viewport at ${width}px`).toBeLessThanOrEqual(
         height + 1,
       );
-    } else {
-      // Stacked layout scrolls like a document: the map is reachable, and once
-      // scrolled to it is wholly on screen — not behind a bar or clipped.
-      await page.getByTestId("map").scrollIntoViewIfNeeded();
-      const map = await box(page, '[data-testid="map"]');
-      expect(map.y, `map cannot be scrolled into view at ${width}px`).toBeGreaterThanOrEqual(0);
-      expect(map.y + map.height, `map is cut off at ${width}px`).toBeLessThanOrEqual(height + 1);
     }
   });
 }
 
 for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= BREAKPOINT)) {
-  test(`${width}px (${label}): stacked editor → bar → rail → panels → map, at 16rem`, async ({
+  test(`${width}px (${label}): stacked editor → bar → rail → bounded panels → 60vh map`, async ({
     page,
   }) => {
     await open(page, width, height);
+    const page_ = await metrics(page);
 
     const order = await Promise.all(
       [
@@ -114,16 +119,70 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= B
       .evaluate((element) => element.getBoundingClientRect().height);
     expect(editorHeight).toBe(16 * 16);
 
-    // The map row is 60vh: the map plus its toolbar fill it.
+    // The rail's first line is on a phone screen without scrolling.
+    const rail = order[2];
+    expect(rail.y + rail.height, `rail is below the fold at ${width}px`).toBeLessThanOrEqual(
+      page_.innerHeight + 1,
+    );
+
+    // Nine panels are bounded, not left to grow: the panel area stops at 40vh
+    // and scrolls instead of pushing the map several viewports down.
+    const panels = await page.locator(".left-scroll").evaluate((element) => {
+      const browser = globalThis as unknown as {
+        getComputedStyle(el: unknown): { maxHeight: string; overflowY: string };
+      };
+      const style = browser.getComputedStyle(element);
+      return {
+        height: element.getBoundingClientRect().height,
+        maxHeight: style.maxHeight,
+        overflowY: style.overflowY,
+      };
+    });
+    expect(
+      Number.parseFloat(panels.maxHeight),
+      `panel area is unbounded at ${width}px`,
+    ).toBeCloseTo(height * 0.4, 0);
+    expect(panels.height, `panel area exceeds 40vh at ${width}px`).toBeLessThanOrEqual(
+      height * 0.4 + 1,
+    );
+    expect(panels.overflowY, `panel area does not scroll at ${width}px`).toBe("auto");
+
+    // The map is a real 60vh row: its height is the row's (minus the toolbar),
+    // it starts below the bounded panel area, and it fits inside that row — so
+    // it is neither clipped nor overlapped. Document scrolling is fine.
     const map = order[4];
-    expect(map.height, `map is not the bottom 60vh at ${width}px`).toBeGreaterThan(height * 0.5);
+    const right = await page.locator(".right").evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    });
+    // The grid row is exactly 60vh; the map fills it below the toolbar.
+    const rowHeight = right.bottom - right.top;
+    expect(rowHeight, `map row is not 60vh at ${width}px`).toBeCloseTo(height * 0.6, 0);
+    expect(map.height, `map does not fill its 60vh row at ${width}px`).toBeGreaterThanOrEqual(
+      rowHeight - 80,
+    );
+    expect(map.height, `map is taller than its row at ${width}px`).toBeLessThanOrEqual(
+      rowHeight + 1,
+    );
+    expect(map.y, `map starts above the panel area at ${width}px`).toBeGreaterThanOrEqual(
+      order[3].y + order[3].height - 1,
+    );
+    expect(map.y + map.height, `map is clipped by its row at ${width}px`).toBeLessThanOrEqual(
+      right.bottom + 1,
+    );
+    expect(map.y + map.height, `map is clipped by the document at ${width}px`).toBeLessThanOrEqual(
+      page_.scrollHeight + 1,
+    );
 
     // The vertical splitter has nothing left to resize, but the element and its
-    // accessible name stay (they are load-bearing on wide screens).
+    // accessible name stay (they are load-bearing on wide screens). The
+    // horizontal one would only change the forced 16rem editor, so it must not
+    // be a dead focus stop either.
     const splitter = page.getByTestId("splitter-column");
     await expect(splitter).toHaveCount(1);
     await expect(splitter).toHaveAttribute("aria-label", "Resize the left column");
     await expect(splitter).toBeHidden();
+    await expect(page.getByTestId("splitter-editor")).toBeHidden();
   });
 }
 
@@ -136,7 +195,7 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= B
     const buttons = {
       Run: page.getByTestId("run-button"),
       Clear: page.getByTestId("clear-logs"),
-      Copy: page.locator(".run-bar").getByRole("button", { name: "Copy", exact: true }),
+      Copy: page.getByTestId("copy-logs"),
     };
     for (const [name, button] of Object.entries(buttons)) {
       const found = await button.boundingBox();
@@ -166,7 +225,7 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= B
 }
 
 for (const { width, height, label } of WIDTHS.filter((entry) => entry.width > BREAKPOINT)) {
-  test(`${width}px (${label}): the two-column workspace and its splitter are unchanged`, async ({
+  test(`${width}px (${label}): the two-column workspace and its splitters are unchanged`, async ({
     page,
   }) => {
     await open(page, width, height);
@@ -174,6 +233,12 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width > BR
     const splitter = page.getByTestId("splitter-column");
     await expect(splitter).toBeVisible();
     await expect(splitter).toHaveAttribute("aria-label", "Resize the left column");
+
+    // Both handles still work above the breakpoint: the editor one changes a
+    // height the layout reads, so it must stay visible and focused-able.
+    const editorSplitter = page.getByTestId("splitter-editor");
+    await expect(editorSplitter).toBeVisible();
+    await expect(editorSplitter).toHaveAttribute("aria-label", "Resize the script editor");
 
     const left = await box(page, ".left");
     const map = await box(page, '[data-testid="map"]');

@@ -4,7 +4,7 @@
 // (docs/design/run-rail.md §2.5).
 
 import { describe, expect, it } from "vite-plus/test";
-import { checkExplorer } from "../src/shell/explorer-form.ts";
+import { checkExplorer, clearFieldErrors } from "../src/shell/explorer-form.ts";
 import { DEFAULT_SEARCH } from "../src/editor/sample.ts";
 
 function form(overrides: Partial<Parameters<typeof checkExplorer>[0]> = {}) {
@@ -87,6 +87,11 @@ describe("checkExplorer", () => {
     expect(form({ cloud: "150", limit: "0" }).invalid).toEqual([]);
   });
 
+  it("never calls a clamped number invalid: only the dates can be wrong", () => {
+    expect(form({ cloud: "abc", limit: "abc" }).invalid).toEqual([]);
+    expect(form({ cloud: "150", limit: "0" }).errors).toEqual({});
+  });
+
   it("carries the chosen collection into the search only when one was picked", () => {
     expect(form().search?.collection).toBeUndefined();
     expect(form({ collection: "sentinel-2-l2a" }).search?.collection).toBe("sentinel-2-l2a");
@@ -100,5 +105,21 @@ describe("checkExplorer", () => {
       cloud: "100",
       limit: String(DEFAULT_SEARCH.limit),
     });
+  });
+});
+
+describe("clearFieldErrors", () => {
+  const backwards = form({ start: "2024-12-31", end: "2024-01-01" }).errors;
+
+  it("clears the shared date message when either date changes", () => {
+    // One sentence sits beside both dates, so editing one re-decides the range.
+    expect(clearFieldErrors(backwards, "from")).toEqual({});
+    expect(clearFieldErrors(backwards, "to")).toEqual({});
+  });
+
+  it("keeps an untouched error, and the same object when there is nothing to clear", () => {
+    expect(clearFieldErrors({ from: "x" }, "to")).toEqual({ from: "x" });
+    const clean = form().errors;
+    expect(clearFieldErrors(clean, "from")).toBe(clean);
   });
 });

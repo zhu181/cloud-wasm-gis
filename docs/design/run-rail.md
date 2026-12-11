@@ -189,8 +189,8 @@ a tag on an existing surface, not a surface: no toggle, no badge in the header, 
 - [x] Status announced once per phase via `role="status" aria-atomic="true"`; log lines do not announce
 - [x] `prefers-reduced-motion`: the rail's auto-follow sets `scrollTop` — instant, never animated
 - [x] Colour never the only cue: badges keep their words, layers keep their names
-- [ ] 44×44 target on Run/Clear/Copy at ≤900px; 8px spacing rhythm preserved
-- [ ] 375 / 768 / 1024 / 1440 widths: no horizontal scroll, no content under a fixed bar
+- [x] 44×44 target on Run/Clear/Copy at ≤900px; 8px spacing rhythm preserved
+- [x] 375 / 768 / 1024 / 1440 widths: no horizontal scroll, no content under a fixed bar
 - [ ] `npm run budget` shows the deltas (no new gate; ADR-0012)
 
 ## 6. Milestones
@@ -200,11 +200,13 @@ a tag on an existing surface, not a surface: no toggle, no badge in the header, 
 | 1 | Tokens + typography floor + `.panel-count` contrast | Grep finds no raw hex outside `:root`; 11px is gone |
 | 2 | `RunBar` + `RunRail`, console markup migrated | A run's first log line is visible without scrolling; `data-testid="console"` unchanged |
 | 3 | Live status node, sticky scroll, Clear/Copy | Screen-reader pass announces each phase exactly once |
-| 4 | `@media (max-width: 900px)` layout | 768px and 375px screenshots show a stacked, usable page |
-| 5 | Explorer inline errors + clamping feedback; milestone labels | Form errors sit beside their field; typed 150 becomes visible 100 |
+| 4 ☑ | `@media (max-width: 900px)` layout | 768px and 375px screenshots show a stacked, usable page |
+| 5 ☑ | Explorer inline errors + clamping feedback; milestone labels | Form errors sit beside their field; typed 150 becomes visible 100 |
 
 Slices 1–3 are the feature. 4–5 are the same theme's small print and can land separately.
 
 Landed: **1** as `5f2dd6d`, **2–3** in one commit (bar, rail, `useElapsed`, `runStatusText`) — the two share the
-status node, so splitting them would have landed a bar with no sentence or a sentence with no bar. `4` and `5`
-are open.
+status node, so splitting them would have landed a bar with no sentence or a sentence with no bar. **4** as
+`6eac982`, **5** as `8e4e9ef` (inline errors, visible clamping) and `a6fea6e` (milestone labels); the review pass
+that finished them (bounded panel area, dead splitter at the breakpoint, scoped touch targets, errors that clear)
+is the `fix(...)` commit on `integration/23-run-rail` that last touched this line.

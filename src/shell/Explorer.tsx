@@ -7,7 +7,12 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Panel } from "./Panel.tsx";
 import { CollectionBrowser } from "./CollectionBrowser.tsx";
-import { checkExplorer, type ExplorerErrors } from "./explorer-form.ts";
+import {
+  checkExplorer,
+  clearFieldErrors,
+  type ExplorerErrors,
+  type ExplorerField,
+} from "./explorer-form.ts";
 import { DEFAULT_SEARCH, openEOScript, type SearchParams } from "../editor/sample.ts";
 import type { CatalogueSource } from "../catalogue.ts";
 import type { BBox } from "../worker/protocol.ts";
@@ -38,11 +43,16 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
   const [chosen, setChosen] = useState<Partial<Record<CatalogueSource, string>>>({});
   const fromRef = useRef<HTMLInputElement>(null);
   const toRef = useRef<HTMLInputElement>(null);
-  const cloudRef = useRef<HTMLInputElement>(null);
-  const limitRef = useRef<HTMLInputElement>(null);
 
   const stacCollection = chosen.stac;
   const openEOCollection = chosen.openeo;
+  // The date-order message is one sentence owned by both dates.
+  const dateError = errors.from ?? errors.to;
+
+  /** A field's error clears as soon as its value changes. */
+  function changed(field: ExplorerField): void {
+    setErrors((current) => clearFieldErrors(current, field));
+  }
 
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -63,9 +73,9 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
 
     const [first] = check.invalid;
     if (first !== undefined) {
-      setProblem(null);
-      const refs = { from: fromRef, to: toRef, cloud: cloudRef, limit: limitRef };
-      refs[first].current?.focus();
+      // The AOI alert is about a different field: leave it standing until a box
+      // exists, so a date error cannot hide why no search ran.
+      (first === "from" ? fromRef : toRef).current?.focus();
       return;
     }
     if (aoi === null) {
@@ -96,16 +106,14 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
                 type="date"
                 value={start}
                 data-testid="explorer-from"
-                aria-invalid={errors.from === undefined ? undefined : true}
-                aria-describedby={errors.from === undefined ? undefined : "explorer-from-error"}
-                onChange={(event) => setStart(event.target.value)}
+                aria-invalid={dateError === undefined ? undefined : true}
+                aria-describedby={dateError === undefined ? undefined : "explorer-date-error"}
+                onChange={(event) => {
+                  setStart(event.target.value);
+                  changed("from");
+                }}
               />
             </label>
-            {errors.from === undefined ? null : (
-              <span className="error" id="explorer-from-error" data-testid="explorer-from-error">
-                {errors.from}
-              </span>
-            )}
           </div>
           <div className="explorer-field">
             <label>
@@ -115,22 +123,24 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
                 type="date"
                 value={end}
                 data-testid="explorer-to"
-                aria-invalid={errors.to === undefined ? undefined : true}
-                aria-describedby={errors.to === undefined ? undefined : "explorer-to-error"}
-                onChange={(event) => setEnd(event.target.value)}
+                aria-invalid={dateError === undefined ? undefined : true}
+                aria-describedby={dateError === undefined ? undefined : "explorer-date-error"}
+                onChange={(event) => {
+                  setEnd(event.target.value);
+                  changed("to");
+                }}
               />
             </label>
-            {errors.to === undefined ? null : (
-              <span className="error" id="explorer-to-error" data-testid="explorer-to-error">
-                {errors.to}
-              </span>
-            )}
           </div>
+          {dateError === undefined ? null : (
+            <span className="error" id="explorer-date-error" data-testid="explorer-date-error">
+              {dateError}
+            </span>
+          )}
           <div className="explorer-field">
             <label>
               Cloud ≤ %
               <input
-                ref={cloudRef}
                 type="number"
                 min={0}
                 max={100}
@@ -145,7 +155,6 @@ export function Explorer({ aoi, running, onSearch, onOpenEO }: ExplorerProps) {
             <label>
               Scenes
               <input
-                ref={limitRef}
                 type="number"
                 min={1}
                 max={100}

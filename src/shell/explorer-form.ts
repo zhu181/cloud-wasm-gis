@@ -8,7 +8,8 @@
 
 import { DEFAULT_SEARCH, type SearchParams } from "../editor/sample.ts";
 
-export type ExplorerField = "from" | "to" | "cloud" | "limit";
+/** The only fields that can be wrong: clamping corrects the numbers. */
+export type ExplorerField = "from" | "to";
 
 /** One message per offending field, keyed by the field that owns it. */
 export type ExplorerErrors = Partial<Record<ExplorerField, string>>;
@@ -66,9 +67,7 @@ export function checkExplorer(input: ExplorerInput): ExplorerCheck {
     errors.to = DATE_ORDER;
   }
 
-  const invalid: ExplorerField[] = (["from", "to", "cloud", "limit"] as const).filter(
-    (field) => errors[field] !== undefined,
-  );
+  const invalid = (["from", "to"] as const).filter((field) => errors[field] !== undefined);
 
   const search: SearchParams | null =
     invalid.length === 0
@@ -81,4 +80,19 @@ export function checkExplorer(input: ExplorerInput): ExplorerCheck {
       : null;
 
   return { values, errors, invalid, search };
+}
+
+/**
+ * Drop the errors a field owns once its value changes, so `aria-invalid` and the
+ * message disappear as soon as the value is fixed rather than at the next
+ * submit (run-rail.md §2.5). The date-order message sits beside both dates, so
+ * editing either one re-decides the range and clears both.
+ */
+export function clearFieldErrors(errors: ExplorerErrors, field: ExplorerField): ExplorerErrors {
+  if (errors[field] === undefined) return errors;
+  const next = { ...errors };
+  delete next[field];
+  delete next.from;
+  delete next.to;
+  return next;
 }

@@ -5,7 +5,7 @@ import { collectErrors } from "./helpers/console.ts";
 // must be visible in the input the user is looking at (run-rail.md §2.5). Both
 // are properties of the rendered form, so they are asserted where they exist.
 
-test("a backwards date range is owned by both dates, and focus lands on the first", async ({
+test("a backwards date range is one message beside both dates, and focus lands on the first", async ({
   page,
 }) => {
   const consoleErrors = collectErrors(page);
@@ -19,19 +19,73 @@ test("a backwards date range is owned by both dates, and focus lands on the firs
   const to = page.getByTestId("explorer-to");
   const message = "The start date is after the end date.";
 
-  await expect(page.getByTestId("explorer-from-error")).toHaveText(message);
-  await expect(page.getByTestId("explorer-to-error")).toHaveText(message);
+  // One element, not one per date: a screen reader reads the sentence once.
+  await expect(page.getByTestId("explorer-date-error")).toHaveCount(1);
+  await expect(page.getByTestId("explorer-date-error")).toHaveText(message);
 
-  // Both dates describe themselves with the message; the alert is not where a
-  // date error lives.
-  await expect(from).toHaveAttribute("aria-describedby", "explorer-from-error");
-  await expect(to).toHaveAttribute("aria-describedby", "explorer-to-error");
+  // Both dates describe themselves with the shared message; the alert is not
+  // where a date error lives.
+  await expect(from).toHaveAttribute("aria-describedby", "explorer-date-error");
+  await expect(to).toHaveAttribute("aria-describedby", "explorer-date-error");
   await expect(from).toHaveAttribute("aria-invalid", "true");
   await expect(to).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByTestId("explorer-error")).toHaveCount(0);
 
   // Focus goes to the first invalid field, so a screen reader reads the message.
   await expect(from).toBeFocused();
+
+  expect(consoleErrors).toEqual([]);
+});
+
+test("editing either date clears the error immediately, not at the next submit", async ({
+  page,
+}) => {
+  const consoleErrors = collectErrors(page);
+  await page.goto("/");
+
+  const from = page.getByTestId("explorer-from");
+  const to = page.getByTestId("explorer-to");
+  await from.fill("2024-12-31");
+  await to.fill("2024-01-01");
+  await page.getByTestId("explorer-search").click();
+  await expect(page.getByTestId("explorer-date-error")).toBeVisible();
+
+  // The value is now valid, so the message and the invalid state go at once.
+  await from.fill("2024-01-01");
+  await expect(page.getByTestId("explorer-date-error")).toHaveCount(0);
+  await expect(from).not.toHaveAttribute("aria-invalid");
+  await expect(to).not.toHaveAttribute("aria-invalid");
+  await expect(from).not.toHaveAttribute("aria-describedby");
+  await expect(to).not.toHaveAttribute("aria-describedby");
+
+  expect(consoleErrors).toEqual([]);
+});
+
+test("a field error does not hide the still-true missing-AOI alert", async ({ page }) => {
+  const consoleErrors = collectErrors(page);
+  await page.goto("/");
+
+  const from = page.getByTestId("explorer-from");
+  const to = page.getByTestId("explorer-to");
+
+  // Backwards dates first: the form refuses before it looks at the AOI.
+  await from.fill("2024-12-31");
+  await to.fill("2024-01-01");
+  await page.getByTestId("explorer-search").click();
+  await expect(page.getByTestId("explorer-date-error")).toBeVisible();
+  await expect(page.getByTestId("explorer-error")).toHaveCount(0);
+
+  // Fix the dates and submit: now the missing box is what stops the search.
+  await from.fill("2024-01-01");
+  await page.getByTestId("explorer-search").click();
+  await expect(page.getByTestId("explorer-error")).toContainText("Draw a box");
+
+  // Break the dates again: the date message appears, and the AOI alert stays
+  // because no box exists — it is still the reason no search can run.
+  await from.fill("2024-12-31");
+  await page.getByTestId("explorer-search").click();
+  await expect(page.getByTestId("explorer-date-error")).toBeVisible();
+  await expect(page.getByTestId("explorer-error")).toContainText("Draw a box");
 
   expect(consoleErrors).toEqual([]);
 });
