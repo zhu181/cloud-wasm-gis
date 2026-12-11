@@ -86,11 +86,6 @@ header {
   border-left: 1px solid var(--border);
 }
 
-.milestones .detail,
-.milestones .status {
-  display: none;
-}
-
 .workspace {
   display: grid;
   grid-template-columns: var(--left-width, minmax(22rem, 34%)) 0.5rem 1fr;

@@ -65,10 +65,11 @@ function countItems(item: StacItem): number {
   return Array.isArray(features) ? features.length : 1;
 }
 
+/** Header strip: each id is labelled, so it never reads as bare `M1 M2 M3`. */
 const milestones = [
-  { id: "M1", title: "Star chain", detail: "bbox → STAC → COG → NDVI → render" },
-  { id: "M2", title: "WASI plugin", detail: "drop a .wasm, run it locally" },
-  { id: "M3", title: "openEO job", detail: "batch job on CDSE" },
+  { id: "M1", title: "Star chain" },
+  { id: "M2", title: "WASI plugin" },
+  { id: "M3", title: "openEO job" },
 ];
 
 export default function App() {
@@ -403,7 +404,6 @@ export default function App() {
             <li key={milestone.id}>
               <span className="id">{milestone.id}</span>
               <strong>{milestone.title}</strong>
-              <span className="detail">{milestone.detail}</span>
             </li>
           ))}
         </ul>
