@@ -5,9 +5,8 @@
 
 import type { Ctx, MapApi, MapImage, PluginApi } from "../../editor/ctx.d.ts";
 import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
-import { createAiApi, type AiAnswer } from "./ai.ts";
 import { CtxError } from "./errors.ts";
-import { createRunApi, V1_TOOLS } from "./kernel.ts";
+import { createRunApi } from "./kernel.ts";
 import { createLogApi } from "./log.ts";
 import { createPluginApi } from "./plugin-api.ts";
 import { cogLayerPayload, pngLayerPayload } from "./map.ts";
@@ -27,9 +26,6 @@ export interface CtxRunHooks {
   /** Registers the resolver the bus calls when the main thread acks a layer
    *  (`layerAdded`, worker-protocol §2). */
   registerLayerAck: (layerRequestId: string, resolve: (layerId: string) => void) => void;
-  /** Registers the resolver the bus calls when main answers an `ai:complete`
-   *  (`ai:response` / `ai:refused`, worker-protocol §2). */
-  registerAiWaiter: (requestId: string, resolve: (answer: AiAnswer) => void) => void;
   /** Plugins uploaded this session, by name (worker-protocol §2 `plugin`). */
   plugins?: ReadonlyMap<string, ArrayBuffer>;
   /** The pasted openEO token, when the page has one (ADR-0010). Read-only from
@@ -37,9 +33,6 @@ export interface CtxRunHooks {
   accessToken?: string | null;
   /** Optional thin backend (ADR-0011); the only route for CDSE range reads. */
   backendUrl?: string | null;
-  /** Whether this run has already been answered by the model, for the `ai`
-   *  flag the layer message carries (design/ai-tools.md §5). */
-  aiUsed?: () => boolean;
 }
 
 /** Provenance item for a locally rendered layer (ADR-0005: every layer carries
@@ -96,7 +89,6 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
           // provenance (processed_by "plugin", its local:// assets).
           item: opts?.item ?? localLayerItem(name, bbox),
           name,
-          ...(hooks.aiUsed?.() === true ? { ai: true as const } : {}),
         });
         return ack;
       };
@@ -165,14 +157,6 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
       getToken: () => hooks.accessToken ?? null,
       checkCancel,
       log,
-    }),
-    ai: createAiApi({
-      runId: hooks.runId,
-      post: hooks.post,
-      isCancelled: hooks.isCancelled,
-      signal,
-      registerAiWaiter: hooks.registerAiWaiter,
-      toolIds: V1_TOOLS,
     }),
   };
   return ctx;

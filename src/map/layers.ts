@@ -14,10 +14,6 @@ interface MapLayerBase {
   id: string;
   name: string;
   provenance: LayerProvenance;
-  /** The run that drew it had a model-written plan (design/ai-tools.md §5).
-   *  Kept apart from `provenance`: where the pixels came from is a different
-   *  question from who wrote the script that made them. */
-  aiPlanned?: true;
   opacity: number;
   runId: string;
 }

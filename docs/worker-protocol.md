@@ -75,9 +75,7 @@ export type ToWorker =
   | { type: "run"; runId: RunId; code: string }
   | { type: "plugin"; name: string; wasm: ArrayBuffer }   // upload, transferred, kept per worker
   | { type: "cancel"; runId: RunId }
-  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string }
-  | { type: "ai:response"; requestId: string; envelope: string }      // the model's text
-  | { type: "ai:refused"; requestId: string; reason: string; status: number }; // gate/quota/proxy no
+  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string };
 
 /** Worker → main. */
 export type FromWorker =
@@ -86,16 +84,8 @@ export type FromWorker =
   | { type: "progress"; runId: RunId; fraction: number; label?: string }
   | { type: "log"; runId: RunId; level: "debug" | "info" | "warn" | "error"; message: string; data?: unknown }
   | { type: "layer"; runId: RunId; layerRequestId: string; payload: LayerPayload; item: StacItem; name: string; style?: unknown }
-  | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number;
-      aiUsed?: true }                                            // the plan came from the model
-  | { type: "error"; runId: RunId; error: ErrorPayload }
-  | {
-      type: "ai:complete"; // ctx.ai.writeTask; the answer is correlated by requestId
-      runId: RunId;
-      requestId: string;
-      tool: "writeTask";
-      input: { bbox: BBox; goal: string };
-    };
+  | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number }
+  | { type: "error"; runId: RunId; error: ErrorPayload };
 ```
 
 ```ts
@@ -122,13 +112,10 @@ Semantics, per message:
 | `plugin` | Uploads one `.wasm` for `ctx.plugin.run`, as `{ name, wasm }`. The buffer is transferred; the worker keeps it for its lifetime and drops it on restart, so main re-sends every upload (from its own copy) in the handshake after a respawn. |
 | `cancel` | Cooperative for scripts (`ctx.checkCancel()` per ctx-api §7): the worker sets the cancel flag, and the run terminates via the normal paths — a `result` if it finished first, otherwise `error { code: "CANCELED" }`. Layers already acked stay on the map. For plugins (WASI `_start` is synchronous) the runner escalates to `worker.terminate()`; see *Worker death* below. |
 | `layerAdded` | The ack for a `layer` request; see §3. |
-| `ai:complete` | `ctx.ai.writeTask` (ctx-api §5b). The worker keeps the promise pending until `ai:response`/`ai:refused` arrives or the run is cancelled (then `CANCELED`). `requestId` correlates, not `runId`: one run may ask twice, and a cancelled run's late answer must not land in the next run. Main decides the gate (origin, proxy, session consent — design `docs/design/ai-tools.md` §3) and is the only side that ever sees the key. |
-| `ai:response` | Main relays the model's text verbatim; the **worker** decodes it, because the kernel allowlist lives there. An envelope naming a tool outside the allowlist is undecodable (`reason: "decode"`), never executable. |
-| `ai:refused` | No envelope at all: a gate reason (`disabled`/`not-configured`/`insecure-origin`/`no-consent`), `quota` (429), `upstream`, or `unreachable`. `ctx.ai` still answers — `plan: null`, `is_ai: false`, the deterministic `naked` plan, and the reason. |
 | `pluginStarted` | Sent immediately before a plugin's `_start`. `_start` is one synchronous call that no message can interrupt, so this is main's only chance to arm a wall-clock watchdog (`PLUGIN_BUDGET_MS`, default 30 s). It also marks the run as `pluginRunning`, which is what makes `cancel` escalate. |
 | `progress` | `fraction` ∈ [0,1]; already throttled to 10 Hz inside `log.ts` (ctx-api §9). No streaming frames beyond this; backpressure is not needed at v1 scale because runs are serial and the channel is main→UI only. |
 | `log` | `data`, if present, must be structured-cloneable; the runner stringifies anything else before sending. |
-| `layer` | A `ctx.map.addLayer(...)` call. `layerRequestId` correlates the ack. The worker **keeps the promise pending** until `layerAdded` arrives (or the run ends). Carries `ai: true` when the run had already been answered by the model, and `result` carries `aiUsed: true` for the same reason: one flag, set where the worker knows it (design `docs/design/ai-tools.md` §5), never re-derived downstream. |
+| `layer` | A `ctx.map.addLayer(...)` call. `layerRequestId` correlates the ack. The worker **keeps the promise pending** until `layerAdded` arrives (or the run ends). |
 | `result` | Terminal success. `item` is the ADR-0005 normalisation of the run's final output; `stdout` is the merged tool/stdout array for the console pane. |
 | `error` | Terminal failure. Exactly one of `result`/`error` arrives per `runId`; after either, the run is over and the next `run` is accepted. |
 

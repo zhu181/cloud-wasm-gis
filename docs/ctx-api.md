@@ -307,38 +307,6 @@ plugin that exceeds its wall-clock budget is killed by terminating the worker (�
 - **Bounds are best-effort**: the first produced raster is read with `GeoTiffReader.bounds_lonlat()` (lib wasm only,
   6.8 MB, never the 24 MB CLI), and a non-georeferenced or unreadable output falls back to the null bbox.
 
-## 5b. `ctx.ai` — a plan from a model, and the plan without one
-
-`ctx.ai` is optional in practice and honest about it: with no proxy configured, no consent, or no key, it still
-answers — with the deterministic plan and `is_ai: false`. Nothing else in the API changes shape when a model is
-available, which is the point (design: `docs/design/ai-tools.md`).
-
-```ts
-interface AiResult {
-  plan: AiPlan | null;   // decoded envelope; null when the model's text did not decode
-  envelope: string;      // what the model said, verbatim ("" when no model was called)
-  is_ai: boolean;        // true only when a model produced `plan`
-  naked: AiPlan;         // the deterministic plan; always present
-  reason?: string;       // why `plan` is null: a gate reason, or "decode"
-}
-```
-
-The surface is one member on `AiApi` — `writeTask({ bbox, goal }): Promise<AiResult>` — because it is the only
-member with a model-free fallback. A step is an `AiPlanStep`: `{ tool, args, note? }`, where `tool` is a
-`V1ToolId`, never a URL.
-
-- **`naked` is never a degraded copy of `plan`.** It is the plan this app builds from the bbox and the goal with no
-  model: the same title shape, the same step order, `args` filled with the kernel's defaults. When `plan` exists
-  both are returned, so a caller can compare them or offer the deterministic path.
-- **`tool` ids are validated** against `ctx.run.listTools()`. An envelope naming an unknown tool is undecodable:
-  `plan: null`, `reason: "decode"` — a result, not an error to catch.
-- **The four gate reasons** are `"disabled"`, `"not-configured"`, `"insecure-origin"`, `"no-consent"`, decided
-  main-side (origin, backend, deployment switch, session consent) and reported as data. No gate outcome throws.
-- **Cancellation**: a cancelled run rejects this promise with `CANCELED`, like `ctx.map.addLayer`. A late answer is
-  dropped, never delivered into the next run.
-- **Two calls in one run are allowed and uncorrelated**: the second is a second request. There is no request cache,
-  because a cached plan that the user edits is indistinguishable from a stale one.
-
 ## 6. `ctx.openeo` — cloud jobs (token-in)
 
 Login is not the app's job (ADR-0010): the user runs a device-code grant in a terminal once per session and pastes the

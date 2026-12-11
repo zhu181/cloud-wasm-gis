@@ -7,7 +7,6 @@
 // when this module runs inside a dedicated worker.
 
 import type { ErrorPayload, FromWorker, RunId, StacItem, ToWorker } from "./protocol.ts";
-import type { AiAnswer } from "./runner/ai.ts";
 import { assembleCtx } from "./runner/ctx.ts";
 import { installDoMParserShim } from "./runner/dom.ts";
 import { toCtxError } from "./runner/errors.ts";
@@ -22,11 +21,6 @@ export interface ActiveRun {
   cancelled: boolean;
   /** layerRequestId → resolver for the pending ctx.map.addLayer promise. */
   layerAcks: Map<string, (layerId: string) => void>;
-  /** requestId → resolver for the pending ctx.ai.writeTask promise. */
-  aiWaiters: Map<string, (answer: AiAnswer) => void>;
-  /** Set once the model answered this run (design/ai-tools.md §5): it is what
-   *  the result and layer messages say, never a re-derivation. */
-  aiUsed: boolean;
 }
 
 /** ADR-0005 normalisation of a run's final output into a result item. */
@@ -94,10 +88,6 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
         registerLayerAck: (layerRequestId, resolve) => {
           run.layerAcks.set(layerRequestId, resolve);
         },
-        registerAiWaiter: (requestId, resolve) => {
-          run.aiWaiters.set(requestId, resolve);
-        },
-        aiUsed: () => run.aiUsed,
         plugins,
         accessToken,
         backendUrl,
@@ -111,7 +101,6 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
         item: resultItem(run.runId, value),
         stdout,
         durationMs: performance.now() - startedAt,
-        ...(run.aiUsed ? { aiUsed: true as const } : {}),
       });
     } catch (e) {
       const err = toCtxError(e, "INTERNAL");
@@ -169,13 +158,7 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
             });
             break;
           }
-          const run: ActiveRun = {
-            runId: msg.runId,
-            cancelled: false,
-            layerAcks: new Map(),
-            aiWaiters: new Map(),
-            aiUsed: false,
-          };
+          const run: ActiveRun = { runId: msg.runId, cancelled: false, layerAcks: new Map() };
           active = run;
           void runScript(run, msg.code);
           break;
@@ -188,23 +171,6 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
           if (resolve) {
             active?.layerAcks.delete(msg.layerRequestId);
             resolve(msg.layerId);
-          }
-          break;
-        }
-        case "ai:response": {
-          const resolve = active?.aiWaiters.get(msg.requestId);
-          if (resolve) {
-            active?.aiWaiters.delete(msg.requestId);
-            if (active !== null) active.aiUsed = true; // provenance, set where it is known
-            resolve({ envelope: msg.envelope });
-          }
-          break;
-        }
-        case "ai:refused": {
-          const resolve = active?.aiWaiters.get(msg.requestId);
-          if (resolve) {
-            active?.aiWaiters.delete(msg.requestId);
-            resolve({ reason: msg.reason, status: msg.status });
           }
           break;
         }

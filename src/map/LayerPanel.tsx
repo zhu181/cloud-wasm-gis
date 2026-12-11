@@ -28,11 +28,6 @@ export function LayerPanel({ layers }: LayerPanelProps) {
                 >
                   {layer.provenance}
                 </span>
-                {layer.aiPlanned === true && (
-                  <span className="badge badge-ai" data-ai="true" title="plan written by a model">
-                    ai
-                  </span>
-                )}
                 <code>{layer.id.slice(0, 8)}</code>
               </span>
             </li>

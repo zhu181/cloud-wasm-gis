@@ -15,12 +15,17 @@ import type { CogBytes, ToolResult, V1ToolId } from "../../editor/ctx.d.ts";
 import type { StacItem } from "../protocol.ts";
 import { GEOLIBRE_WASM, GEOLIBRE_WASM_VERSION } from "../../generated/geolibre-wasm.ts";
 import { CtxError, toCtxError } from "./errors.ts";
-import { V1_TOOLS } from "./tools.ts";
 import type { LogApi } from "../../editor/ctx.d.ts";
 
-// The allowlist lives in ./tools.ts so the page can validate a plan's tool ids
-// without loading this module (and the wasm paths it imports).
-export { V1_TOOLS, isV1Tool } from "./tools.ts";
+/** The allowlist, in the order d.ts / docs list it. Ids are checked against
+ *  the shipped binary by tests/kernel.test.ts (manifests), never assumed. */
+export const V1_TOOLS = [
+  "raster_calculator",
+  "reproject_raster",
+  "extract_cog_subset",
+  "clip_raster_to_polygon",
+  "raster_summary_stats",
+] as const satisfies readonly V1ToolId[];
 
 /** Static summaries for `listTools()` — the allowlist is a product decision, so
  *  it is answered without booting 23 MiB of wasm. tests/kernel.test.ts asserts

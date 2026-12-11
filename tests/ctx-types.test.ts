@@ -40,13 +40,6 @@ const implemented = [
   "RunApi",
   "ToolResult",
   "V1ToolId",
-  // M4 slice 1 — ctx.ai (docs/ctx-api.md §5b)
-  "ai",
-  "writeTask",
-  "AiApi",
-  "AiPlan",
-  "AiPlanStep",
-  "AiResult",
 ];
 
 const errorCodes = [
