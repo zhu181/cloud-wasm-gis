@@ -59,6 +59,18 @@ jobs:
       - name: Smoke the public site
         run: |
           set -euo pipefail
-          curl -fsS https://gis.zhu12345.us.ci/api/health
-          curl -fsS https://gis.zhu12345.us.ci/ -o /tmp/site-index.html
+          # The custom-domain DNS record is created by the deploy itself, so the
+          # first lookup can race propagation. Retry for up to 90 seconds.
+          for attempt in $(seq 1 18); do
+            if curl -fsS https://gis.zhu12345.us.ci/api/health -o /tmp/site-health.json \
+              && curl -fsS https://gis.zhu12345.us.ci/ -o /tmp/site-index.html; then
+              break
+            fi
+            if [ "$attempt" -eq 18 ]; then
+              echo "::error::the public site did not become reachable after 90 seconds."
+              exit 1
+            fi
+            sleep 5
+          done
+          cat /tmp/site-health.json
           grep -q "Cloud WASM GIS" /tmp/site-index.html
