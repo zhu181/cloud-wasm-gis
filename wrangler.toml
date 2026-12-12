@@ -10,3 +10,8 @@ compatibility_date = "2026-12-01"
 
 # `*.workers.dev` is enough: the page only needs a URL for `config.json`.
 workers_dev = true
+
+# Workers Builds runs `npx wrangler preview` on non-production branches, and
+# that command refuses to run without a `previews` block. Empty is valid: the
+# Worker has no bindings, and compatibility/assets/migrations stay top-level.
+[previews]
