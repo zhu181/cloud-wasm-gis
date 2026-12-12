@@ -59,11 +59,13 @@ jobs:
       - name: Smoke the public site
         run: |
           set -euo pipefail
-          # The custom-domain DNS record is created by the deploy itself, so the
-          # first lookup can race propagation. Retry for up to 90 seconds.
+          # Cloudflare's browser-integrity check returns 1010/403 for curl's
+          # default user agent. Use a browser UA so this checks the site, not
+          # the WAF. DNS is also created by the deploy, so retry propagation.
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
           for attempt in $(seq 1 18); do
-            if curl -fsS https://gis.zhu12345.us.ci/api/health -o /tmp/site-health.json \
-              && curl -fsS https://gis.zhu12345.us.ci/ -o /tmp/site-index.html; then
+            if curl -fsS -A "$UA" https://gis.zhu12345.us.ci/api/health -o /tmp/site-health.json \
+              && curl -fsS -A "$UA" https://gis.zhu12345.us.ci/ -o /tmp/site-index.html; then
               break
             fi
             if [ "$attempt" -eq 18 ]; then
