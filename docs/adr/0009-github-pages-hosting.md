@@ -1,5 +1,8 @@
 # Host on GitHub Pages, with no cross-origin isolation
 
+Status: **Superseded by [ADR-0018](0018-one-origin-on-cloudflare-workers.md)** (2026-12-12). The
+rationale below is the historical record for the first deployment.
+
 The prototype has no backend, so it ships as static files: `dist/` is uploaded by a workflow and served from `https://zhu181.github.io/cloud-wasm-gis/`. The project base path (`/cloud-wasm-gis/`) is set once in `vite.config.ts` and mirrored in `playwright.config.ts` so the dev server, the preview server, and the deployed site agree.
 
 **Considered options**

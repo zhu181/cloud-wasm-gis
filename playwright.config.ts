@@ -2,10 +2,10 @@ import { defineConfig, devices } from "@playwright/test";
 
 // Mirrors `base` in vite.config.ts so the dev server, the preview server, and the deployed site
 // all agree on the path.
-const BASE_PATH = "/cloud-wasm-gis/";
+const BASE_PATH = "/";
 
 // Locally the smoke test runs against `vp dev` (fast reload). In CI it runs against `vp preview`
-// after a build, so the test exercises the artifact that actually ships to Pages.
+// after a build, so the test exercises the artifact that actually ships to Cloudflare.
 const PORT = process.env.CI ? 4173 : 5173;
 const APP_URL = `http://localhost:${PORT}${BASE_PATH}`;
 

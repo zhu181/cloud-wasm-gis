@@ -3,8 +3,8 @@
 Status: **spec, measured where it can be** (resolves #13). Single source for acceptance — the
 design doc's appendix checklist points here. §1's automated gates are green in CI and logged in
 §5; §4's gates have been run by a human and logged, and §2's single number is *deferred* by decision
-(ADR-0012) with what it does measure recorded beside it. Constrained by ADR-0008 (`vp` only), ADR-0009
-(Pages, no COOP/COEP), ADR-0010 (pasted device-flow token), ADR-0011 (optional
+(ADR-0012) with what it does measure recorded beside it. Constrained by ADR-0008 (`vp` only), ADR-0018
+(one Cloudflare origin, no COOP/COEP yet), ADR-0010 (pasted device-flow token), ADR-0011 (optional
 thin backend), ADR-0012 (the 2 s budget is measured, not gated), and the pinned contracts in `docs/ctx-api.md` and
 `docs/worker-protocol.md`. Decisions quoted from closed issues #8, #10 and #11
 where they bind.
@@ -258,6 +258,8 @@ table. Automated gates point at the workflow run.
 | 2026-12-08 | M3 byte proxy, local | dev machine, `vp dev` | `/api/health` → `{"version":1}`; `/config.json` → 404 without the pointer and the pointer verbatim with it; `/api/fetch` relays CDSE's own 400 verbatim (real DNS + TLS, no credits); expose-headers present | §4 item 6, run by hand this round |
 | 2026-12-08 | M3 backend bundling, automated | GitHub Actions | Worker bundles at 7.09 KiB / 2.33 KiB gz; deploy + health steps skip cleanly without credentials | run 48080354238 (`backend`) |
 | 2026-12-10 | **collection browser, the live artifact** | author's machine, Chromium, Playwright against `https://zhu181.github.io/cloud-wasm-gis/` (Pages build of `186a20d`) | 9 STAC collections listed from the real Earth Search; the openEO tab lists 138 (filter `sentinel2` → `SENTINEL2_L1C`, `SENTINEL2_L2A`); a pick rewrote the `openEO job:` line; **zero console errors** — cross-origin reads from the *production* Pages origin, which is the specific claim in ADR-0014. The backend health probe timed out from this network (`*.workers.dev` is unreachable here — the documented network fact), so the broker button was absent and the page fell back to the paste box: ADR-0011's backend-absent path, observed rather than assumed | scratch Playwright spec against the public URL; the hermetic version is `tests/smoke.spec.ts`'s "the collection browser lists, filters, and a pick becomes the search" |
+| 2026-12-12 | **backend custom domain, live** | `https://cloud-wasm-gis-backend.zhu12345.us.ci` | TLS 1.3 with Google Trust Services certificate (SANs apex, backend, `*.backend`; valid to 2027-02-10); `GET /api/health` → `200 {"version":1}`; preflight from `https://zhu181.github.io` → `204` with `Content-Type, Range` / `GET, POST, OPTIONS` / max-age 86400; CDSE catalogue fetch through `/api/fetch` returned product JSON; `/` and unknown API → 404 JSON | `cf` zone/cert inspection plus direct HTTPS probes from a network that can reach Cloudflare |
+| 2026-12-12 | **one-origin site Worker, pre-deploy gate** | local Windows, Node 24, `vp check` + `vp test` + `vp build` + Playwright against `vp preview` + `wrangler deploy --dry-run` | format/lint/types green (18 pre-existing warnings, 0 errors); 207 unit tests pass (1 skipped); 32 Playwright tests pass against the built artifact (1 skipped: the CDSE-token chain); `dist/` builds with `base: "/"`; Wrangler reads 141 assets, bundles `server/static.ts` at 1.76 KiB / 0.81 KiB gzip and reports `BACKEND`, `ASSETS`, `API_RATE_LIMITER` (600/60s) bindings | `npm run check`, `npm test`, `npm run build`, `CI=1 npm run test:e2e` (32 passed / 1 skipped / 0 failed), `npm run site:dry-run`; first real deploy is the next acceptance row |
 
 ### Defects the live run found
 

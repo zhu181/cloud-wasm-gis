@@ -43,48 +43,54 @@ afterEach(() => {
 describe("discoverBackend", () => {
   it("returns null on 404 (the normal no-backend case)", async () => {
     routeFetch();
-    expect(await discoverBackend("/cloud-wasm-gis/")).toBeNull();
+    expect(await discoverBackend("/")).toBeNull();
   });
 
   it("returns null on malformed JSON or a malformed payload", async () => {
     routeFetch(() => new Response("{oops", { status: 200 }));
-    expect(await discoverBackend("/cloud-wasm-gis/")).toBeNull();
+    expect(await discoverBackend("/")).toBeNull();
 
     resetWarnOnceForTests();
     routeFetch(() => Response.json({ wrong: "shape" }));
-    expect(await discoverBackend("/cloud-wasm-gis/")).toBeNull();
+    expect(await discoverBackend("/")).toBeNull();
   });
 
   it("returns null when the network itself fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network down")));
-    expect(await discoverBackend("/cloud-wasm-gis/")).toBeNull();
+    expect(await discoverBackend("/")).toBeNull();
   });
 
   it("parses and normalises a valid config only after a healthy probe", async () => {
     const probe = routeFetch(config("http://localhost:5173/"), health({ version: 1 }));
-    expect(await discoverBackend("/cloud-wasm-gis/")).toEqual({
+    expect(await discoverBackend("/")).toEqual({
       backendUrl: "http://localhost:5173",
     });
     expect(String(probe.mock.calls[1]![0])).toBe("http://localhost:5173/api/health");
   });
 
+  it("accepts an empty backendUrl as the same-origin backend", async () => {
+    const probe = routeFetch(config(""), health({ version: 1 }));
+    expect(await discoverBackend("/")).toEqual({ backendUrl: "" });
+    expect(String(probe.mock.calls[1]![0])).toBe("/api/health");
+  });
+
   it("returns null when the backend is configured but unhealthy", async () => {
     routeFetch(config("https://api.example.dev"), health({ version: 1 }, 500));
-    expect(await discoverBackend("/cloud-wasm-gis/")).toBeNull();
+    expect(await discoverBackend("/")).toBeNull();
 
     resetWarnOnceForTests();
     routeFetch(config("https://api.example.dev"), health({ version: 2 }));
-    expect(await discoverBackend("/cloud-wasm-gis/")).toBeNull();
+    expect(await discoverBackend("/")).toBeNull();
 
     resetWarnOnceForTests();
     routeFetch(config("https://api.example.dev")); // health 404s
-    expect(await discoverBackend("/cloud-wasm-gis/")).toBeNull();
+    expect(await discoverBackend("/")).toBeNull();
   });
 
   it("warns at most once", async () => {
     routeFetch();
-    await discoverBackend("/cloud-wasm-gis/");
-    await discoverBackend("/cloud-wasm-gis/");
+    await discoverBackend("/");
+    await discoverBackend("/");
     expect(console.warn).toHaveBeenCalledTimes(1);
   });
 });

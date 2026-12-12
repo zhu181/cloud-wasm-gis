@@ -18,6 +18,8 @@
     "token": "node scripts/openeo-token.mjs",
     "backend:dry-run": "wrangler deploy --dry-run",
     "backend:deploy": "wrangler deploy",
+    "site:dry-run": "wrangler deploy --config wrangler.assets.toml --dry-run",
+    "site:deploy": "wrangler deploy --config wrangler.assets.toml",
     "vendor:wasm": "node scripts/vendor-wasm.mjs",
     "postinstall": "node scripts/vendor-wasm.mjs",
     "precheck": "node scripts/vendor-wasm.mjs"

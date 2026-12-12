@@ -61,7 +61,7 @@ export function WorkerStatus(props: WorkerStatusProps) {
         <dt>Token</dt>
         <dd data-testid="worker-token">{tokenPresent ? "in memory" : "not set"}</dd>
         <dt>Proxy</dt>
-        <dd>{backendUrl === null ? "direct" : backendUrl}</dd>
+        <dd>{backendUrl === null ? "direct" : backendUrl === "" ? "same-origin" : backendUrl}</dd>
         <dt>Plugin budget</dt>
         <dd>{`${Math.round(budgetMs / 1000)} s per run`}</dd>
       </dl>

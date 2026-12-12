@@ -381,7 +381,9 @@ const CDSE_API_HOST = "openeo.dataspace.copernicus.eu";
  * half-working.
  */
 export function assetUrl(href: string, backendUrl: string | null | undefined): string {
-  if (!backendUrl) return href;
+  // `null`/`undefined` mean no backend; the empty string is the same-origin
+  // backend (`/api/fetch`), which a truthiness check would silently lose.
+  if (backendUrl === null || backendUrl === undefined) return href;
   let host: string;
   try {
     host = new URL(href).hostname;

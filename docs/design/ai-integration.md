@@ -141,7 +141,7 @@ if (!native) await import("@w3c/webmcp-polyfill");
   surface is drivable in tests, (b) `embed.js` from the relay works without native support, (c) local demos do not
   depend on a flag.
 - Secure context: `[Exposed=Window, SecureContext]` means `http://localhost` (dev) and `https://`
-  (GitHub Pages, ADR-0009) both qualify. `http://<lan-ip>:5173` does **not** — a demo on a projector from a LAN IP
+  (the Cloudflare site, ADR-0018) both qualify. `http://<lan-ip>:5173` does **not** — a demo on a projector from a LAN IP
   has no tools, and that is a README sentence, not a bug.
 
 ## 5. Security posture
