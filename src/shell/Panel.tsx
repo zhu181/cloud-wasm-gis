@@ -11,16 +11,25 @@ export interface PanelProps {
   /** Start collapsed. Panels that state the next step start open. */
   defaultOpen?: boolean;
   testId?: string;
+  /** Extra class for panels that live outside the column (the run rail). */
+  className?: string;
   children: ReactNode;
 }
 
-export function Panel({ title, count, defaultOpen = true, testId, children }: PanelProps) {
+export function Panel({
+  title,
+  count,
+  defaultOpen = true,
+  testId,
+  className,
+  children,
+}: PanelProps) {
   const [open, setOpen] = useState(defaultOpen);
   const heading = title.toLowerCase();
 
   return (
     <details
-      className="panel"
+      className={className === undefined ? "panel" : `panel ${className}`}
       open={open}
       data-testid={testId}
       data-open={open ? "true" : "false"}

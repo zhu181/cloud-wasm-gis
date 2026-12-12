@@ -21,6 +21,12 @@ import { PluginPanel } from "./shell/PluginPanel.tsx";
 import { Explorer } from "./shell/Explorer.tsx";
 import { Splitter } from "./shell/Splitter.tsx";
 import { WorkerStatus, type WorkerStatusFacts } from "./shell/WorkerStatus.tsx";
+import { RunBar } from "./shell/RunBar.tsx";
+import { RunRail } from "./shell/RunRail.tsx";
+import type { RunResult } from "./shell/run-status.ts";
+import { registerAgentTools } from "./agent/register.ts";
+import type { AgentBridge, RunOutcome } from "./agent/tools.ts";
+import { useElapsed } from "./shell/useElapsed.ts";
 import { PLUGIN_BUDGET_MS } from "./worker/client.ts";
 import { clampEditorHeight, clampLeftWidth } from "./shell/resize.ts";
 import { discoverBackend, type BackendConfig } from "./backend-config.ts";
@@ -44,10 +50,26 @@ function readBasemap(): BasemapId {
   return DEFAULT_BASEMAP;
 }
 
+/** One agent tool call's Run, while it is in flight. */
+interface AgentRun {
+  runId: string;
+  logs: string[];
+  layerIds: string[];
+  onLog: (line: string) => void;
+  resolve: (outcome: RunOutcome) => void;
+}
+
+/** A Run's `result` is one item, or a FeatureCollection of them (design §2.1). */
+function countItems(item: StacItem): number {
+  const features = (item as { features?: unknown[] }).features;
+  return Array.isArray(features) ? features.length : 1;
+}
+
+/** Header strip: each id is labelled, so it never reads as bare `M1 M2 M3`. */
 const milestones = [
-  { id: "M1", title: "Star chain", detail: "bbox → STAC → COG → NDVI → render" },
-  { id: "M2", title: "WASI plugin", detail: "drop a .wasm, run it locally" },
-  { id: "M3", title: "openEO job", detail: "batch job on CDSE" },
+  { id: "M1", title: "Star chain" },
+  { id: "M2", title: "WASI plugin" },
+  { id: "M3", title: "openEO job" },
 ];
 
 export default function App() {
@@ -64,6 +86,9 @@ export default function App() {
   const [drawing, setDrawing] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+  // How the previous run settled, for the Run bar's sentence. The duration
+  // arrives in the worker's own message; the counts are read live at render.
+  const [lastRun, setLastRun] = useState<RunResult | null>(null);
   const [plugins, setPlugins] = useState<string[]>([]);
   const [hasToken, setHasToken] = useState(false);
   // Job ids submitted from this browser (ADR-0015): memory of the id, nothing else.
@@ -93,6 +118,38 @@ export default function App() {
   bboxRef.current = bbox;
   selectedRef.current = selectedItemId;
   runningRef.current = running;
+  // handleMessage only ever sees the first render's closure, so the start time
+  // it needs for an error's duration has to be a ref, not the state above.
+  const startedAtRef = useRef<number | null>(null);
+  // The agent's Run, when one is in flight (docs/design/ai-integration.md §3.2).
+  // One at a time, like the human's: the bridge refuses to start a second.
+  const agentRunRef = useRef<AgentRun | null>(null);
+  const elapsedMs = useElapsed(running, workerFacts.startedAt);
+
+  function sinceRunStart(): number {
+    return startedAtRef.current === null ? 0 : Date.now() - startedAtRef.current;
+  }
+
+  function resolveAgentRun(settle: {
+    status: RunOutcome["status"];
+    stacItems?: number;
+    elapsedMs: number;
+    error?: string;
+  }): void {
+    const pending = agentRunRef.current;
+    if (pending === null) return;
+    agentRunRef.current = null;
+    const outcome: RunOutcome = {
+      runId: pending.runId,
+      status: settle.status,
+      logs: pending.logs,
+      layerIds: pending.layerIds,
+      stacItems: settle.stacItems ?? 0,
+      elapsedMs: settle.elapsedMs,
+    };
+    if (settle.error !== undefined) outcome.error = settle.error;
+    pending.resolve(outcome);
+  }
 
   useEffect(() => {
     let alive = true;
@@ -118,6 +175,8 @@ export default function App() {
       onWorkerError: (error) => {
         setRunning(false);
         setRunError(error.message);
+        setLastRun({ status: "error", ms: sinceRunStart() });
+        startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "died", runId: null, startedAt: null }));
       },
     });
@@ -135,6 +194,50 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Agent tools (docs/design/ai-integration.md §3.4): registered once for the
+  // page's lifetime over the worker the Run button already drives. No second
+  // runtime, no second API — a tool call is a Run. Registration failing only
+  // costs the tools; the page keeps working.
+  useEffect(() => {
+    const bridge: AgentBridge = {
+      run(script, onLog, signal) {
+        return new Promise<RunOutcome>((resolve) => {
+          const client = workerRef.current;
+          const refuse = (error: string, status: RunOutcome["status"] = "error") =>
+            resolve({
+              runId: "",
+              status,
+              logs: [],
+              layerIds: [],
+              stacItems: 0,
+              elapsedMs: 0,
+              error,
+            });
+          if (client === null) return refuse("the worker is not ready");
+          if (runningRef.current) return refuse("a run is already in progress");
+          if (signal.aborted) return refuse("the call was cancelled", "cancelled");
+          const pending: AgentRun = { runId: "", logs: [], layerIds: [], onLog, resolve };
+          agentRunRef.current = pending;
+          const runId = runScript(script);
+          if (runId === null) {
+            agentRunRef.current = null;
+            return refuse("a run is already in progress");
+          }
+          pending.runId = runId;
+          signal.addEventListener("abort", () => client.cancel(runId), { once: true });
+        });
+      },
+      cancel() {
+        workerRef.current?.cancel(agentRunRef.current?.runId ?? "");
+      },
+    };
+    void registerAgentTools(bridge).catch((error: unknown) =>
+      console.warn("agent tools not registered:", error),
+    );
+    // runScript only reads refs and stable setters, like handleMessage above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function handleMessage(msg: FromWorker): void {
     switch (msg.type) {
       case "ready":
@@ -146,7 +249,10 @@ export default function App() {
         }));
         break;
       case "log": {
-        setLogs((prev) => [...prev.slice(-199), `${msg.level}: ${msg.message}`]);
+        const line = `${msg.level}: ${msg.message}`;
+        setLogs((prev) => [...prev.slice(-199), line]);
+        agentRunRef.current?.onLog(line);
+        agentRunRef.current?.logs.push(line);
         const data = msg.data as { kind?: string; items?: unknown; job?: unknown } | undefined;
         if (data?.kind === "stac-items" && Array.isArray(data.items)) {
           const found = data.items as StacItem[];
@@ -182,6 +288,7 @@ export default function App() {
           };
           setLayers((prev) => [...prev, layer]);
           workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
+          agentRunRef.current?.layerIds.push(id);
           break;
         }
         if (msg.payload.kind !== "png") {
@@ -209,11 +316,19 @@ export default function App() {
         setLayers((prev) => [...prev, layer]);
         // The ack is what resolves the worker's ctx.map.addLayer promise.
         workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
+        agentRunRef.current?.layerIds.push(id);
         break;
       }
       case "result":
+        resolveAgentRun({
+          status: "ok",
+          stacItems: countItems(msg.item),
+          elapsedMs: Math.round(msg.durationMs),
+        });
         setRunning(false);
         setRunError(null);
+        setLastRun({ status: "ok", ms: msg.durationMs });
+        startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setLogs((prev) => [
           ...prev.slice(-199),
@@ -222,7 +337,20 @@ export default function App() {
         ]);
         break;
       case "error":
+        resolveAgentRun(
+          msg.error.code === "CANCELED"
+            ? { status: "cancelled", elapsedMs: sinceRunStart() }
+            : {
+                status: "error",
+                elapsedMs: sinceRunStart(),
+                error: msg.error.hint
+                  ? `${msg.error.message} — ${msg.error.hint}`
+                  : msg.error.message,
+              },
+        );
         setRunning(false);
+        setLastRun({ status: "error", ms: sinceRunStart() });
+        startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setRunError(
           msg.error.hint ? `${msg.error.message} — ${msg.error.hint}` : msg.error.message,
@@ -231,11 +359,13 @@ export default function App() {
     }
   }
 
-  function runScript(script: string, bboxOverride: BBox | null = bboxRef.current): void {
+  function runScript(script: string, bboxOverride: BBox | null = bboxRef.current): string | null {
     const client = workerRef.current;
-    if (client === null || runningRef.current) return;
+    if (client === null || runningRef.current) return null;
     setRunError(null);
+    setLastRun(null);
     setRunning(true);
+    startedAtRef.current = Date.now();
     const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
     setWorkerFacts((prev) => ({
       ...prev,
@@ -243,6 +373,7 @@ export default function App() {
       runId,
       startedAt: Date.now(),
     }));
+    return runId;
   }
 
   function addPlugin(name: string, wasm: ArrayBuffer): void {
@@ -273,7 +404,6 @@ export default function App() {
             <li key={milestone.id}>
               <span className="id">{milestone.id}</span>
               <strong>{milestone.title}</strong>
-              <span className="detail">{milestone.detail}</span>
             </li>
           ))}
         </ul>
@@ -311,31 +441,24 @@ export default function App() {
               )
             }
           />
+          <RunBar
+            running={running}
+            elapsedMs={elapsedMs}
+            last={lastRun}
+            runError={runError}
+            sceneCount={items.length}
+            layerCount={layers.length}
+            logCount={logs.length}
+            onRun={() => runScript(code)}
+            onSample={() => setCode(OPENEO_SCRIPT)}
+            onClear={() => setLogs([])}
+            onCopy={() => {
+              // Best effort: a clipboard refusal (insecure context) is not worth a dialog.
+              void navigator.clipboard.writeText(logs.join("\n")).catch(() => undefined);
+            }}
+          />
+          <RunRail logs={logs} />
           <div className="left-scroll">
-            <div className="toolbar">
-              <button
-                type="button"
-                className="primary"
-                data-testid="run-button"
-                disabled={running}
-                onClick={() => runScript(code)}
-              >
-                {running ? "Running…" : "Run script"}
-              </button>
-              <button
-                type="button"
-                data-testid="load-openeo-sample"
-                disabled={running}
-                onClick={() => setCode(OPENEO_SCRIPT)}
-              >
-                openEO sample
-              </button>
-              {runError !== null ? (
-                <p className="error" data-testid="run-error" role="alert">
-                  {runError}
-                </p>
-              ) : null}
-            </div>
             <Explorer
               aoi={bbox}
               running={running}
@@ -377,12 +500,6 @@ export default function App() {
                 });
               }}
             />
-            {logs.length > 0 ? (
-              <details className="panel console" data-testid="console">
-                <summary>Console ({logs.length})</summary>
-                <pre>{logs.slice(-40).join("\n")}</pre>
-              </details>
-            ) : null}
           </div>
         </div>
         <Splitter

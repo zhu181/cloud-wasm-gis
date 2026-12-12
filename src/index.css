@@ -5,6 +5,14 @@
   --text: #e6edf3;
   --muted: #8b949e;
   --accent: #58a6ff;
+  /* Colour literals live here and nowhere else (tests/design-tokens.test.ts). */
+  --surface-sunken: #0f141a;
+  --surface-selected: #16243a;
+  --primary: #1f6feb;
+  --primary-border: #2f81f7;
+  --on-primary: #ffffff;
+  --danger: #ff7b72;
+  --ok: #7ee787;
 
   color-scheme: dark;
   font:
@@ -78,11 +86,6 @@ header {
   border-left: 1px solid var(--border);
 }
 
-.milestones .detail,
-.milestones .status {
-  display: none;
-}
-
 .workspace {
   display: grid;
   grid-template-columns: var(--left-width, minmax(22rem, 34%)) 0.5rem 1fr;
@@ -92,8 +95,9 @@ header {
   padding-top: 0.75rem;
 }
 
-/* The left column is three fixed parts: editor, divider, scrolling panels.
-   Only the panel area scrolls, so the editor can never be squeezed off-screen. */
+/* The left column is four fixed parts — editor, run bar, run rail, scrolling
+   panels. Only the panel area scrolls, so neither the editor nor the output of
+   the run in flight can be squeezed off-screen. */
 .left {
   display: flex;
   flex-direction: column;
@@ -163,8 +167,7 @@ header {
   overflow: hidden;
 }
 
-.map-toolbar,
-.toolbar {
+.map-toolbar {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -231,7 +234,7 @@ header {
   padding: 0 0.375rem;
   border-radius: 999px;
   background: var(--border);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   text-align: center;
 }
 
@@ -280,7 +283,7 @@ header {
   padding: 0.375rem 0.5rem;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #0f141a;
+  background: var(--surface-sunken);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -297,7 +300,7 @@ header {
   height: 2.5rem;
   object-fit: cover;
   border-radius: 4px;
-  background: #0f141a;
+  background: var(--surface-sunken);
 }
 
 .explorer {
@@ -312,6 +315,18 @@ header {
   gap: 0.5rem;
 }
 
+.explorer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* One date-order message, described by both date inputs, spans the pair. */
+.explorer-fields .error {
+  grid-column: 1 / -1;
+}
+
 .explorer-fields label {
   display: flex;
   flex-direction: column;
@@ -323,7 +338,7 @@ header {
 .explorer-fields input {
   font: inherit;
   color: inherit;
-  background: #0f141a;
+  background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.25rem 0.375rem;
@@ -368,7 +383,7 @@ header {
 }
 
 .segmented button[data-selected="true"] {
-  background: #16243a;
+  background: var(--surface-selected);
   color: inherit;
 }
 
@@ -377,7 +392,7 @@ header {
   min-width: 0;
   font: inherit;
   color: inherit;
-  background: #0f141a;
+  background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.125rem 0.375rem;
@@ -395,7 +410,7 @@ header {
 
 .row.collection.selected {
   border-color: var(--accent);
-  background: #16243a;
+  background: var(--surface-selected);
 }
 
 .explorer-actions {
@@ -410,7 +425,7 @@ header {
 
 .row.selected {
   border-color: var(--accent);
-  background: #16243a;
+  background: var(--surface-selected);
 }
 
 .row.layer,
@@ -467,25 +482,30 @@ header {
   padding: 0 0.35rem;
   border-radius: 999px;
   border: 1px solid var(--border);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .badge-local {
-  color: #7ee787;
+  color: var(--ok);
 }
 
 .badge-stac {
   color: var(--accent);
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 button.primary {
   padding: 0.4rem 0.9rem;
   border-radius: 6px;
-  border: 1px solid #2f81f7;
-  background: #1f6feb;
-  color: #fff;
+  border: 1px solid var(--primary-border);
+  background: var(--primary);
+  color: var(--on-primary);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -498,18 +518,76 @@ button.primary:disabled {
 
 .error {
   margin: 0;
-  color: #ff7b72;
+  color: var(--danger);
   font-family: ui-monospace, Consolas, monospace;
   font-size: 0.75rem;
 }
 
-.console pre {
-  margin: 0.5rem 0 0;
-  max-height: 12rem;
+button.quiet {
+  font: inherit;
+  padding: 0.4rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.quiet:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button.quiet:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* The run bar and its rail: pinned under the editor, outside the scrolling
+   column, so the button that starts the run and the text that explains it
+   never scroll away. */
+.run-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.run-status {
+  flex: 1 1 12ch;
+  min-width: 10ch;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-bar-tools {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.run-bar .error {
+  flex-basis: 100%;
+}
+
+.run-rail {
+  flex: 0 0 auto;
+  margin-top: 0.75rem;
+}
+
+.run-rail pre {
+  margin: 0;
+  max-height: 7rem;
   overflow: auto;
-  font-size: 0.6875rem;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.5;
   color: var(--muted);
   white-space: pre-wrap;
+}
+
+.run-rail pre[data-empty="true"] {
+  font-style: italic;
 }
 
 .tagline {
@@ -535,8 +613,58 @@ button.primary:disabled {
 .map-toolbar select {
   font: inherit;
   color: inherit;
-  background: #0f141a;
+  background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.125rem 0.25rem;
+}
+
+/* The one breakpoint (design/run-rail.md §2.4): on a tablet or a phone the
+   left column and the map stack instead of competing for width. The map keeps
+   the bottom 60vh; editor, bar, rail and panels stack above it in that order.
+   The vertical splitter has nothing left to resize here and is hidden — the
+   element, its aria-label and its keyboard handling stay for wide screens.
+   The app stops being a fixed-height viewport: forty percent of a phone screen
+   cannot hold the 16rem editor plus the bar, the rail and the panels, so the
+   page scrolls and the rail never ends up painted under the map. */
+@media (max-width: 900px) {
+  .app {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) 60vh;
+  }
+
+  .splitter-vertical,
+  .splitter-horizontal {
+    display: none;
+  }
+
+  .editor {
+    height: 16rem;
+  }
+
+  /* Nine panels are taller than any phone: bound the scrolling area so the
+     map stays a predictable 60vh row below it instead of several viewports
+     away. A bounded stack also keeps the rail's first line on screen. */
+  .left-scroll {
+    max-height: 40vh;
+  }
+
+  /* The row is exactly 60vh here; the desktop minimum would refuse to shrink
+     on a short viewport and push the map out of its own row. */
+  .map {
+    min-height: 0;
+  }
+
+  /* Touch targets: Run, Clear and Copy are 44×44 at the breakpoint, not every
+     button in the bar (the openEO sample stays an ordinary button). The 8px
+     gap is untouched, so the rhythm stays. */
+  .run-bar .bar-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }

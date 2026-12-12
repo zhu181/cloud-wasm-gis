@@ -13,7 +13,7 @@ The single API object injected into a script, grouped three ways: data discovery
 _Avoid_: API, SDK, runtime
 
 **Tool**:
-A prebuilt WASI module shipped with the analysis kernel, addressed by id and invoked through `ctx.run(toolId, { args, input })`.
+A prebuilt WASI module shipped with the analysis kernel, addressed by id and invoked through `ctx.run(toolId, { args, input })`. Unqualified, "tool" always means this; the agent-facing sense is **Agent tool**.
 _Avoid_: function, plugin, operator
 
 **Plugin**:
@@ -25,12 +25,24 @@ The in-memory filesystem root a tool or plugin sees; inputs are mounted by filen
 _Avoid_: scratch dir, temp dir, sandbox
 
 **Run**:
-One execution of a script in the worker, from start to settle or cancel.
+One execution of a script in the worker, from start to settle or cancel — from the Run button, the Explorer, a Job resume, or an **Agent tool**; the transport does not change what a Run is.
 _Avoid_: job, task, session
 
 **Job**:
 An openEO batch computation on a cloud backend, with its own lifecycle (`createJob` → `startJob` → `monitorJob` → results), distinct from a Run.
 _Avoid_: run, task
+
+**Agent**:
+The AI client that calls the page's agent tools — ChatGPT Desktop's built-in browser, a browser agent, or a CLI MCP client reached through the local relay. Not our code; the page is the server.
+_Avoid_: bot, assistant, LLM (a model is not a caller)
+
+**Agent tool**:
+A JavaScript function the page registers with `document.modelContext` (WebMCP), described by JSON Schema and executed **in the page**, which forwards a Run to the worker. Only ever written in full.
+_Avoid_: action, capability, function, unqualified "tool"
+
+**Relay**:
+`@mcp-b/webmcp-local-relay`, a loopback MCP server that bridges the page's agent tools to a CLI client's stdio. Never shipped or required; the snippet in `src/agent/README.md` is the whole integration.
+_Avoid_: backend, bridge server, proxy (this repo already has a thin backend and a byte proxy)
 
 **STAC Item**:
 The universal unit of data and result: what `ctx.stac` returns, what `ctx.run` and `ctx.openeo` normalise to, and what `ctx.map.addLayer` accepts.
