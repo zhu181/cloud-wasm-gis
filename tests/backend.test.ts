@@ -192,15 +192,26 @@ describe("misc", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it("answers CORS preflight for allowlisted origins", async () => {
+  it("answers CORS preflight for the site origin", async () => {
+    const response = await backend.fetch(
+      apiRequest("/api/fetch", {
+        method: "OPTIONS",
+        headers: { Origin: "https://gis.zhu12345.us.ci" },
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe("https://gis.zhu12345.us.ci");
+  });
+
+  it("does not echo the retired Pages origin", async () => {
     const response = await backend.fetch(
       apiRequest("/api/fetch", {
         method: "OPTIONS",
         headers: { Origin: "https://zhu181.github.io" },
       }),
     );
-    expect(response.status).toBe(204);
-    expect(response.headers.get("access-control-allow-origin")).toBe("https://zhu181.github.io");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
   });
 
   it("404s unknown routes", async () => {

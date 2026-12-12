@@ -12,8 +12,8 @@ budget, deferred on the record by [ADR-0012](docs/adr/0012-budget-is-measured-no
 page and its optional backend now target one Cloudflare origin, `https://gis.zhu12345.us.ci/`
 ([ADR-0018](docs/adr/0018-one-origin-on-cloudflare-workers.md)): the site Worker serves `dist/` and
 forwards `/api/*` to the backend over a service binding, so the page calls `/api/health`
-same-origin and there is no `BACKEND_URL` to set. The old `*.workers.dev` backend and GitHub Pages
-remain rollback surfaces until the first verified Cloudflare deploy.
+same-origin and there is no `BACKEND_URL` to set. The old `*.workers.dev` hostnames and GitHub Pages
+have been retired; the service binding is the backend's only public path.
 
 ## What works, and how to try it
 
@@ -112,13 +112,14 @@ built site, writes `dist/config.json` as `{"backendUrl":""}`, then deploys the s
 zone) and `CLOUDFLARE_ACCOUNT_ID`; a missing token fails the job instead of skipping the deploy.
 `npm run site:dry-run` and `npm run site:deploy` do the same locally.
 
-The optional backend still deploys separately through **Cloudflare Workers Builds**, connected to
-this repo: a push that touches `server/**`, `wrangler.toml` or the lockfiles triggers `npm ci` →
-`npx wrangler deploy`, with no API token anywhere. `.github/workflows/backend.yml` still bundles the
-Worker on every `server/**` change so a broken import fails without an account, and its deploy step
-stays behind the repository variable `DEPLOY_BACKEND_VIA_ACTIONS` so the two deployers cannot race —
-leave it unset.
+The optional backend has no public hostname: `wrangler.toml` sets `workers_dev = false` and the site
+Worker reaches it through the `BACKEND` service binding. Workers Builds still deploys it from this
+repo on changes under `server/**`, `wrangler.toml` or the lockfiles (`npm ci` → `npx wrangler deploy`),
+so the public origin stays the single entry point. `.github/workflows/backend.yml` bundles the Worker
+on every `server/**` change so a broken import fails without an account; its deploy step stays behind
+the repository variable `DEPLOY_BACKEND_VIA_ACTIONS` so the two deployers cannot race — leave it unset.
 
-`.github/workflows/pages.yml` remains only as a guard: the last good Pages artifact stays live as the
-rollback surface, and a manual run fails instead of publishing a `/`-based build under
-`/cloud-wasm-gis/`. After the first verified Cloudflare deploy, delete the workflow and disable Pages.
+GitHub Pages is retired: `.github/workflows/pages.yml` was deleted, Pages was disabled, and
+`https://zhu181.github.io/cloud-wasm-gis/` is no longer a deployment target. Roll back by re-enabling
+Pages and restoring a `/cloud-wasm-gis/`-based build, or by re-attaching a Worker route, not by
+reintroducing a second production path.

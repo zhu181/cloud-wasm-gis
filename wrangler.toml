@@ -8,8 +8,11 @@ name = "cloud-wasm-gis-backend"
 main = "server/backend.ts"
 compatibility_date = "2026-12-01"
 
-# `*.workers.dev` is enough: the page only needs a URL for `config.json`.
-workers_dev = true
+# The static site Worker reaches this Worker through a service binding, so no
+# public hostname is needed. Do not re-enable a public route without reopening
+# the ADR-0018 exposure decision.
+workers_dev = false
+preview_urls = false
 
 # Workers Builds runs `npx wrangler preview` on non-production branches, and
 # that command refuses to run without a `previews` block. Empty is valid: the
