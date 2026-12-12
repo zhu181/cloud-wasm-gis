@@ -17,7 +17,7 @@ binding**:
 | piece | Worker | public surface |
 |---|---|---|
 | page + same-origin `/api/*` | `cloud-wasm-gis` (`server/static.ts`) | `https://gis.zhu12345.us.ci/` |
-| thin backend | `cloud-wasm-gis-backend` (`server/backend.ts`) | reached only through the site Worker's `BACKEND` binding after cutover; its custom domain is a temporary diagnostic surface until the site is verified |
+| thin backend | `cloud-wasm-gis-backend` (`server/backend.ts`) | reached only through the site Worker's `BACKEND` binding; its temporary custom domain was detached at the 2026-12-12 cutover |
 
 `wrangler.assets.toml` is the source of truth: `dist/` is the assets directory, `/api/*` runs the
 Worker first, the SPA fallback serves `index.html`, `gis.zhu12345.us.ci` is a custom domain, and
@@ -49,27 +49,27 @@ the limit removes the trivial open-relay case while keeping the deployment codif
 
 ## Consequences
 
-- No CORS for the page's own API calls, and no `BACKEND_URL` repository variable. The backend still
-  allows `https://gis.zhu12345.us.ci`, `https://zhu181.github.io` (transition only) and localhost so
-  the old page keeps working until Pages is removed.
+- No CORS for the page's own API calls, and no `BACKEND_URL` repository variable. The backend's CORS
+  allowlist is `https://gis.zhu12345.us.ci` and localhost only; the GitHub Pages origin was removed
+  when Pages was retired.
 - `/api/*` is part of the site Worker. If the binding is unavailable the Worker returns
   `502 {"error":"backend unavailable"}`; the page's health probe then falls back to the paste-box
   path (ADR-0011).
 - `crossOriginIsolated` remains **false** by default: Static Assets can set response headers, but this
   change does not add COOP/COEP/CSP. The no-`SharedArrayBuffer` constraint from ADR-0009 still holds.
-- The site Worker is also available at its `*.workers.dev` preview URL. That is the pre-cutover test
-  surface; the custom domain is the production surface.
-- The backend's custom domain exists only to diagnose the binding during cutover. Once the site
-  Worker's `/api/health`, proxy path and rate limit are verified, detach that custom domain and set
-  the backend's `workers_dev = false` (and the site Worker's) so the service binding is the only
-  public path. Re-enabling the hostnames is part of the rollback, not the steady state.
+- Both Workers run with `workers_dev = false` and preview URLs disabled. The custom domain
+  `gis.zhu12345.us.ci` is the only public surface; the backend's custom domain was detached and
+  `cloud-wasm-gis-backend.zhu12345.us.ci` no longer resolves.
+- The rate-limit binding is live but its counters are per location and approximate. A 2026-12-12
+  burst probe was inconclusive because Cloudflare WAF/protection can answer first, so the limit is
+  **not** claimed as a verified global quota; a strict worldwide counter needs a Durable Object.
 - Deploys move from `pages.yml` to `.github/workflows/deploy.yml`: check → unit tests → build →
   Playwright → write `{"backendUrl":""}` → Wrangler dry run → deploy → smoke `/api/health` and `/`.
   The workflow requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; a missing token is a hard
   failure, not a skipped deploy.
-- GitHub Pages is removed only after the first verified Cloudflare deploy. Until then the old Pages
-  build remains the fallback; the Pages workflow must not run a `/`-based build, because its project
-  path is `/cloud-wasm-gis/`.
-- Rollback is one DNS/route change: detach `gis.zhu12345.us.ci` from `cloud-wasm-gis` and point the
-  frontend back at the still-deployed backend, reattaching its custom domain if it was already
-  removed. The old Pages artifact is untouched until removal.
+- GitHub Pages was removed after the first verified Cloudflare deploy (run `48983060493`): the
+  workflow was deleted, Pages was disabled, and `https://zhu181.github.io/cloud-wasm-gis/` is no
+  longer a deployment target.
+- Rollback is a route change: re-attach a hostname (and re-enable `workers_dev` if needed) for the
+  backend, or point `gis.zhu12345.us.ci` back at a previous site version. The Pages artifact is gone;
+  rolling back to it would mean restoring the workflow and a `/cloud-wasm-gis/`-based build.

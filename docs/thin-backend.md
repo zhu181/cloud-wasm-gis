@@ -71,14 +71,13 @@ presigned URLs minted by `getResultsAsStac()` must be used fresh (they expire;
 see the CORS research §Result shape).
 
 **CORS** — `Access-Control-Allow-Origin` echoes only the allowlisted caller
-origins: `https://gis.zhu12345.us.ci` (the site Worker), `https://zhu181.github.io`
-(the old Pages origin, transition only) and `http(s)://localhost:*` /
-`127.0.0.1:*` (dev). Unknown origins get no CORS headers at all; `OPTIONS`
-preflights answer `204` with `Allow-Methods: GET, POST, OPTIONS` and
-`Allow-Headers: Content-Type, Range`. The normal page path does not depend on
-these headers: the browser talks to `gis.zhu12345.us.ci` only, and the service
-binding forwards the request server-side. The allowlist remains for the
-transition and for diagnostics against the backend's own domain.
+origins: `https://gis.zhu12345.us.ci` (the site Worker) and
+`http(s)://localhost:*` / `127.0.0.1:*` (dev). Unknown origins get no CORS
+headers at all; `OPTIONS` preflights answer `204` with
+`Allow-Methods: GET, POST, OPTIONS` and `Allow-Headers: Content-Type, Range`.
+The normal page path does not depend on these headers: the browser talks to
+`gis.zhu12345.us.ci` only, and the service binding forwards the request
+server-side. The backend has no public hostname left to probe directly.
 
 ## 2. Device-flow broker
 
@@ -243,35 +242,36 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
   has to pass it would spend Cloudflare build minutes on tests that already gate the page.
 - **Deploy pipeline (the backend alternative)**: `.github/workflows/backend.yml` runs on any change
   to `server/**` or `wrangler.toml`. It always bundles (so a Node import or a stray `env` write
-  fails without an account) and smokes the deployed `/api/health` when `BACKEND_URL` is set. Its
-  deploy step is now **opt-in behind the repository variable `DEPLOY_BACKEND_VIA_ACTIONS=true`**,
-  so it cannot race Workers Builds: with Builds connected, leave the variable unset and do not add
-  `CLOUDFLARE_API_TOKEN` at all. Choose this path only if the repository must stay deployable
-  without a git integration (it needs the secrets `CLOUDFLARE_API_TOKEN` with Workers:Edit and
-  `CLOUDFLARE_ACCOUNT_ID`, which is already set).
+  fails without an account) and can smoke `/api/health` when `BACKEND_URL` is set; in the
+  service-binding-only setup that variable is unset and the site deploy's public smoke is the live
+  check. Its deploy step is now **opt-in behind the repository variable
+  `DEPLOY_BACKEND_VIA_ACTIONS=true`**, so it cannot race Workers Builds: with Builds connected,
+  leave the variable unset and do not add `CLOUDFLARE_API_TOKEN` at all. Choose this path only if
+  the repository must stay deployable without a git integration (it needs the secrets
+  `CLOUDFLARE_API_TOKEN` with Workers:Edit and `CLOUDFLARE_ACCOUNT_ID`, which is already set).
 - **Site deploy**: `.github/workflows/deploy.yml` runs on `main`, builds `dist/`, writes
   `{"backendUrl":""}`, deploys `wrangler.assets.toml` with `CLOUDFLARE_API_TOKEN` +
   `CLOUDFLARE_ACCOUNT_ID`, then smokes `/api/health` and `/`. A missing token is a hard failure;
   `npm run site:dry-run` is the local bundle check. The token needs Workers Scripts:Edit, Workers
   Routes:Edit, and DNS:Edit on the zone so Wrangler can attach `gis.zhu12345.us.ci`.
-- **Deployed backend (2026-12-12)**: `https://cloud-wasm-gis-backend.zhu12345.us.ci`, TLS 1.3 with
-  a Google Trust Services certificate, `GET /api/health` → `200 {"version":1}`, and the CDSE proxy
-  returns real catalogue JSON. The older `*.workers.dev` hostname still exists for rollback; it is
-  unreachable directly from the author's network, which is a network fact, not a Worker one. The
-  page no longer discovers the backend by URL: `dist/config.json` is `{"backendUrl":""}`, which
-  `src/backend-config.ts` resolves to `/api/health` on the page's own origin.
+- **Deployed backend (2026-12-12)**: service-bound only. The old
+  `cloud-wasm-gis-backend.zhu12345.us.ci` custom domain was detached and both Workers have
+  `workers_dev = false`, so `https://gis.zhu12345.us.ci/api/health` → `200 {"version":1}` is the
+  public proof; the page no longer discovers the backend by URL. `dist/config.json` is
+  `{"backendUrl":""}`, which `src/backend-config.ts` resolves to `/api/health` on the page's own
+  origin. Re-enabling a hostname is part of rollback, not the steady state.
 - **Configuring the page**: same-origin is the production config, written by the deploy workflow.
   A local backend still uses an untracked `public/config.json` with
   `{"backendUrl": "http://localhost:5173"}` (§4). Do not reintroduce `BACKEND_URL`: with the
   service binding the backend has no public frontend URL to configure.
-- **CORS**: the backend echoes `https://gis.zhu12345.us.ci` and, during the transition,
-  `https://zhu181.github.io`; dev uses `http(s)://localhost:*`. It sends `Vary: Origin`,
-  `Allow-Methods: GET, POST, OPTIONS`, `Allow-Headers: Content-Type, Range`, and
+- **CORS**: the backend echoes `https://gis.zhu12345.us.ci` and dev
+  `http(s)://localhost:*`; the retired Pages origin is no longer on the allowlist. It sends
+  `Vary: Origin`, `Allow-Methods: GET, POST, OPTIONS`, `Allow-Headers: Content-Type, Range`, and
   `Access-Control-Expose-Headers: content-range, content-length, accept-ranges, etag,
   last-modified` — without the last one a cross-origin reader cannot see `Content-Range`, so it
   cannot learn the asset size. Credentials are never involved, so no `Allow-Credentials`; a
   wildcard `*` is not used so the allowlist stays explicit. Same-origin calls through the site
-  Worker do not need any of this; keep it until Pages is removed.
+  Worker do not need any of this; it remains for diagnostics and a future separate origin.
 - **Rate limiting / abuse**: `server/static.ts` applies a Workers Rate Limiting binding to every
   `/api/*` request except `OPTIONS` and `/api/health`: 600 requests per 60 seconds per client IP,
   JSON `429` with `Retry-After: 60`, fail-open if the limiter throws. The counter is per Cloudflare
@@ -282,12 +282,11 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
 
 - Carve `openeo.dataspace.copernicus.eu` (and `identity.…`) explicitly out of
   the proxy allowlist so the suffix rule and the stated policy coincide.
-- Remove `PAGES_ORIGIN` from `server/backend.ts` after GitHub Pages is deleted.
-- Detach `cloud-wasm-gis-backend.zhu12345.us.ci` and set the backend's
-  `workers_dev = false` after the site Worker's health, proxy and rate-limit
-  paths pass, so the backend is service-binding-only. Re-enabling the hostname
-  is part of rollback, not the steady state.
 - Consider a Durable Object if the rate limit must be a single global counter,
   and COOP/COEP/CSP now that the site Worker can set headers.
 - The map doc's "zero self-hosted backend" line gets its amendment note when #1
   is next touched.
+
+Done at the 2026-12-12 cutover: `PAGES_ORIGIN` was removed from `server/backend.ts`, GitHub Pages was
+deleted and disabled, `cloud-wasm-gis-backend.zhu12345.us.ci` was detached, and both Workers run with
+`workers_dev = false`, so the backend is service-binding-only.
