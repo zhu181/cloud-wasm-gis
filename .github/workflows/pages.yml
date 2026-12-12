@@ -1,64 +1,24 @@
 name: pages
 
-# Transitional only. The production site moved to Cloudflare Workers Static
-# Assets (ADR-0018), and the current build uses `base: "/"`, which does not work
-# under this workflow's `/cloud-wasm-gis/` Pages path. Keep the last good Pages
-# artifact as a fallback, do not republish from here, and delete this workflow
-# after the first verified Cloudflare deploy.
+# Transitional guard only. The production site moved to Cloudflare Workers Static
+# Assets (ADR-0018), and the current build uses `base: "/"`, which cannot be
+# published under this workflow's old `/cloud-wasm-gis/` Pages path.
+#
+# The last good Pages artifact stays live as the rollback surface. This workflow
+# intentionally refuses to overwrite it, so a stray manual run cannot break the
+# fallback. Delete this file and disable Pages after the first verified
+# Cloudflare deploy.
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
-  build:
+  retired:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      # Shipping dependencies must be clean: the security gate is the audit of the
-      # production tree (ADR-0016 pins the transitive fixes with overrides).
-      - name: Audit shipping dependencies
-        run: npm audit --audit-level=high --omit=dev
-      # Format + lint + types. `vp check` is the single gate (ADR-0008).
-      - run: npm run check
-      # The unit suite (worker runner, protocol, plugin host, raster, proxy) has
-      # to gate a deploy too — before this step it only ran on developers' machines.
-      - run: npm test
-      - run: npm run build
-      - name: Install the browser Playwright drives
-        run: ./node_modules/.bin/vp exec playwright install --with-deps chromium
-      - name: Smoke test the built site
+      - name: Refuse to overwrite the fallback artifact
         run: |
-          npm run test:e2e -- --reporter=list
-      # The optional thin backend is a repo variable, not a committed file: a
-      # backend-less artifact stays the default and the tested one
-      # (docs/thin-backend.md §3/§5, ADR-0011).
-      - name: Point the page at the optional backend
-        if: vars.BACKEND_URL != ''
-        run: printf '{"backendUrl":"%s"}\n' "${{ vars.BACKEND_URL }}" > dist/config.json
-      - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+          echo "::error::GitHub Pages is retired. Deploy the Cloudflare Worker with npm run site:deploy instead."
+          exit 1

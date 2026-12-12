@@ -119,6 +119,6 @@ Worker on every `server/**` change so a broken import fails without an account, 
 stays behind the repository variable `DEPLOY_BACKEND_VIA_ACTIONS` so the two deployers cannot race —
 leave it unset.
 
-`.github/workflows/pages.yml` remains only as the fallback to the old build until the first verified
-Cloudflare deploy; it must not publish a `/`-based build under `/cloud-wasm-gis/`. After that
-verification, delete the workflow and disable Pages.
+`.github/workflows/pages.yml` remains only as a guard: the last good Pages artifact stays live as the
+rollback surface, and a manual run fails instead of publishing a `/`-based build under
+`/cloud-wasm-gis/`. After the first verified Cloudflare deploy, delete the workflow and disable Pages.
