@@ -35,13 +35,16 @@ describe("assetUrl", () => {
   it("leaves the href alone when no backend is configured", () => {
     expect(assetUrl(CDSE_ASSET, null)).toBe(CDSE_ASSET);
     expect(assetUrl(CDSE_ASSET, undefined)).toBe(CDSE_ASSET);
-    expect(assetUrl(CDSE_ASSET, "")).toBe(CDSE_ASSET);
   });
 
   it("routes a presigned CDSE asset through the byte proxy", () => {
     expect(assetUrl(CDSE_ASSET, BACKEND)).toBe(
       `${BACKEND}/api/fetch?url=${encodeURIComponent(CDSE_ASSET)}`,
     );
+  });
+
+  it("treats the empty string as the same-origin byte proxy", () => {
+    expect(assetUrl(CDSE_ASSET, "")).toBe(`/api/fetch?url=${encodeURIComponent(CDSE_ASSET)}`);
   });
 
   it("keeps CORS-open hosts direct, including the openEO API", () => {

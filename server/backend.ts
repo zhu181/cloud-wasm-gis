@@ -29,8 +29,10 @@ const DEVICE_SCOPE = "openid email";
 // CORS-open, so the proxy is a byte pipe, not a URL hider.
 const ALLOWED_HOST_SUFFIX = ".dataspace.copernicus.eu";
 
-// CORS echo is restricted to the Pages origin and local development.
+// CORS echo is restricted to the new public origin, the old Pages origin while
+// the cutover is still reversible, and local development.
 const PAGES_ORIGIN = "https://zhu181.github.io";
+const SITE_ORIGIN = "https://gis.zhu12345.us.ci";
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 // Guard on the proxy arm only: enforced against Content-Length when the
@@ -52,7 +54,7 @@ interface DeviceStartResponse {
 
 function isAllowedOrigin(origin: string | null): boolean {
   if (origin === null) return false;
-  return origin === PAGES_ORIGIN || LOCAL_ORIGIN.test(origin);
+  return origin === SITE_ORIGIN || origin === PAGES_ORIGIN || LOCAL_ORIGIN.test(origin);
 }
 
 function corsHeaders(request: Request): Record<string, string> {

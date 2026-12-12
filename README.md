@@ -9,9 +9,11 @@ Current state: **M1, M2 and M3 shipped** — the three milestone chains run in t
 still open is proof, not code: the two manual gates in
 [`docs/acceptance.md`](docs/acceptance.md) §3/§4 that need a human with a CDSE token, and the §2
 budget, deferred on the record by [ADR-0012](docs/adr/0012-budget-is-measured-not-gated.md). The
-optional backend **is deployed** (`https://cloud-wasm-gis-backend.3092268416.workers.dev`) and the
-live page uses it; unset the repository variable `BACKEND_URL` and the next build ships the tested
-backend-free default instead.
+page and its optional backend now target one Cloudflare origin, `https://gis.zhu12345.us.ci/`
+([ADR-0018](docs/adr/0018-one-origin-on-cloudflare-workers.md)): the site Worker serves `dist/` and
+forwards `/api/*` to the backend over a service binding, so the page calls `/api/health`
+same-origin and there is no `BACKEND_URL` to set. The old `*.workers.dev` backend and GitHub Pages
+remain rollback surfaces until the first verified Cloudflare deploy.
 
 ## What works, and how to try it
 
@@ -65,10 +67,12 @@ through a loopback relay, see [`src/agent/README.md`](src/agent/README.md).
 proxy (`/api/fetch`, for CDSE assets whose CORS headers block range reads) and a stateless
 device-flow broker (`/api/device/*`, removes the terminal step). It is never required: without it
 the page degrades to the paste box and the whole-file read path, and the smoke test asserts exactly
-that. Locally: drop an untracked `public/config.json` with
-`{"backendUrl": "http://localhost:5173"}` and run `vp dev`. To host: `npm run backend:dry-run`
-bundles it, and Cloudflare **Workers Builds** deploys it on push once the repo is connected
-([`docs/thin-backend.md`](docs/thin-backend.md) §5) — no API token in the repo.
+that. The deployed backend is reached through the site Worker's `BACKEND` service binding; its
+custom domain is a temporary diagnostic surface, not a second frontend origin, and is detached
+once the site is verified. Locally: drop an untracked
+`public/config.json` with `{"backendUrl": "http://localhost:5173"}` and run `vp dev`. To host:
+`npm run backend:dry-run` bundles it, and Cloudflare **Workers Builds** deploys it on push once the
+repo is connected ([`docs/thin-backend.md`](docs/thin-backend.md) §5) — no API token in the repo.
 
 Layers come in two shapes: an image becomes a PNG painted as a MapLibre image source, and COG bytes
 go to a deck.gl `COGLayer`.
@@ -80,7 +84,7 @@ A direct `vite`, `vitest`, or `eslint` invocation is a defect.
 
 ```bash
 vp install            # install deps (npm under the hood)
-vp dev                # dev server at http://localhost:5173/cloud-wasm-gis/
+vp dev                # dev server at http://localhost:5173/
 vp build              # typecheck + production build into dist/
 vp check              # format + lint + types — the single gate
 vp check --fix        # same, writing fixes
@@ -95,16 +99,26 @@ transitive security fixes Dependabot could not PR — `dompurify`, `fflate`, `im
 [ADR-0016](docs/adr/0016-transitive-security-fixes-are-pinned-with-overrides.md) says
 why, and which one breaks an unused Node CLI.
 
-The site is served from `https://zhu181.github.io/cloud-wasm-gis/`, so `base` is
-`/cloud-wasm-gis/`. Markdown is exempt from the formatter (`.prettierignore`) — prose is
-hand-wrapped and oxfmt would reflow tables.
+The site is served from `https://gis.zhu12345.us.ci/`, at the domain root, so Vite's `base` is `/`
+and the dev server, preview server and deployed site agree. Markdown is exempt from the formatter
+(`.prettierignore`) — prose is hand-wrapped and oxfmt would reflow tables.
 
 ## Deploy
 
-`.github/workflows/pages.yml` runs `vp check` → `vp test` → `vp build` → Playwright against
-`vp preview`, then deploys `dist/` to GitHub Pages on every push to `main`. The optional backend
-deploys through **Cloudflare Workers Builds**, connected to this repo: a push that touches
-`server/**`, `wrangler.toml` or the lockfiles triggers `npm ci` → `npx wrangler deploy`, with no API
-token anywhere. `.github/workflows/backend.yml` still bundles the Worker on every `server/**` change
-so a broken import fails without an account, and its deploy step stays behind the repository
-variable `DEPLOY_BACKEND_VIA_ACTIONS` so the two deployers cannot race — leave it unset.
+`.github/workflows/deploy.yml` runs `vp check` → `vp test` → `vp build` → Playwright against the
+built site, writes `dist/config.json` as `{"backendUrl":""}`, then deploys the static Worker
+`cloud-wasm-gis` from `wrangler.assets.toml` and smokes `https://gis.zhu12345.us.ci/api/health` and
+`/`. It needs `CLOUDFLARE_API_TOKEN` (Workers Scripts:Edit, Workers Routes:Edit, and DNS:Edit on the
+zone) and `CLOUDFLARE_ACCOUNT_ID`; a missing token fails the job instead of skipping the deploy.
+`npm run site:dry-run` and `npm run site:deploy` do the same locally.
+
+The optional backend still deploys separately through **Cloudflare Workers Builds**, connected to
+this repo: a push that touches `server/**`, `wrangler.toml` or the lockfiles triggers `npm ci` →
+`npx wrangler deploy`, with no API token anywhere. `.github/workflows/backend.yml` still bundles the
+Worker on every `server/**` change so a broken import fails without an account, and its deploy step
+stays behind the repository variable `DEPLOY_BACKEND_VIA_ACTIONS` so the two deployers cannot race —
+leave it unset.
+
+`.github/workflows/pages.yml` remains only as the fallback to the old build until the first verified
+Cloudflare deploy; it must not publish a `/`-based build under `/cloud-wasm-gis/`. After that
+verification, delete the workflow and disable Pages.

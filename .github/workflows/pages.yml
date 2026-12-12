@@ -1,8 +1,11 @@
 name: pages
 
+# Transitional only. The production site moved to Cloudflare Workers Static
+# Assets (ADR-0018), and the current build uses `base: "/"`, which does not work
+# under this workflow's `/cloud-wasm-gis/` Pages path. Keep the last good Pages
+# artifact as a fallback, do not republish from here, and delete this workflow
+# after the first verified Cloudflare deploy.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

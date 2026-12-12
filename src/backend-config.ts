@@ -40,7 +40,7 @@ export async function discoverBackend(baseUrl: string): Promise<BackendConfig | 
       return null;
     }
     const parsed = (await response.json()) as { backendUrl?: unknown };
-    if (typeof parsed.backendUrl !== "string" || parsed.backendUrl === "") {
+    if (typeof parsed.backendUrl !== "string") {
       throw new Error("config.json has no backendUrl string");
     }
     const backendUrl = parsed.backendUrl.replace(/\/$/, "");

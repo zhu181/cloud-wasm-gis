@@ -96,8 +96,8 @@ function thinBackend(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig({
-  // The site is served from https://zhu181.github.io/cloud-wasm-gis/ (ADR-0009 covers hosting).
-  base: "/cloud-wasm-gis/",
+  // The site is served from its own origin, https://gis.zhu12345.us.ci/ (ADR-0018).
+  base: "/",
   build: {
     // Top-level await and wasm-bindgen modules; every browser this prototype targets supports it.
     target: "esnext",

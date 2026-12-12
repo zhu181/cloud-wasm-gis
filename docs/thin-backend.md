@@ -1,18 +1,20 @@
 # Optional thin backend — authorless byte proxy + device-flow broker
 
-Status: **implemented locally, not hosted** (resolves #16, follows ADR-0011).
-`server/backend.ts` (the Workers-shaped handler) plus the dev-only Vite
-middleware in `vite.config.ts` serve `/api/health`, `/api/fetch` and the device
-broker; the page discovers them and routes CDSE range reads through the proxy
-(`src/backend-config.ts`, `src/worker/runner/raster.ts`). What remains is
-hosting: publish the handler, commit a `config.json` on the Pages artifact.
-This document is the normative contract for those endpoints.
+Status: **implemented and deployed as a service-bound Worker** (resolves #16,
+follows ADR-0011). `server/backend.ts` (the Workers-shaped handler) plus the
+dev-only Vite middleware in `vite.config.ts` serve `/api/health`, `/api/fetch`
+and the device broker. The production page reaches them on its own origin:
+`server/static.ts` forwards `/api/*` to the `BACKEND` service binding
+(ADR-0018), and `src/backend-config.ts` plus `src/worker/runner/raster.ts`
+consume the empty-string same-origin config. This document is the normative
+contract for those endpoints.
 
 **What the backend is not.** It never unlocks browser OAuth on CDSE (ADR-0010:
 no redirect-URI field, dynamic registration closed — no backend can fix that),
-it is never required (ADR-0009: the page on GitHub Pages works with no backend),
-and it never stores state (no credential, no session, no KV). It is an optional
-accelerator for exactly two jobs the static page cannot do alone:
+it is never required (the page, worker, and whole-file read path still work
+when `/api/*` answers 502), and it never stores state (no credential, no
+session, no KV). It is an optional accelerator for exactly two jobs the static
+page cannot do alone:
 
 1. **Byte proxy** — rescues #14's CORS gap: CDSE presigned result assets on
    `s3.waw3-1.openeo.v1.dataspace.copernicus.eu` send no `Access-Control-*`
@@ -69,10 +71,14 @@ presigned URLs minted by `getResultsAsStac()` must be used fresh (they expire;
 see the CORS research §Result shape).
 
 **CORS** — `Access-Control-Allow-Origin` echoes only the allowlisted caller
-origins: `https://zhu181.github.io` (Pages) and `http(s)://localhost:*` /
+origins: `https://gis.zhu12345.us.ci` (the site Worker), `https://zhu181.github.io`
+(the old Pages origin, transition only) and `http(s)://localhost:*` /
 `127.0.0.1:*` (dev). Unknown origins get no CORS headers at all; `OPTIONS`
 preflights answer `204` with `Allow-Methods: GET, POST, OPTIONS` and
-`Allow-Headers: Content-Type, Range`.
+`Allow-Headers: Content-Type, Range`. The normal page path does not depend on
+these headers: the browser talks to `gis.zhu12345.us.ci` only, and the service
+binding forwards the request server-side. The allowlist remains for the
+transition and for diagnostics against the backend's own domain.
 
 ## 2. Device-flow broker
 
@@ -202,16 +208,22 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
 
 ## 5. Deployment notes
 
-- **Page**: GitHub Pages, static, base `/cloud-wasm-gis/` (ADR-0009). The
-  Pages deploy never changes: no `config.json` committed, so the default
-  artifact is backend-free and the smoke test stays green.
+- **Page**: Cloudflare Workers Static Assets, `cloud-wasm-gis`, defined in
+  `wrangler.assets.toml` (ADR-0018). `dist/` is served at
+  `https://gis.zhu12345.us.ci/`, at the domain root, so `base` is `/`. `/api/*`
+  runs `server/static.ts` first and everything else falls through to the assets
+  binding. There is no Cloudflare Pages project and no committed
+  `public/config.json`; the deploy writes `dist/config.json`.
 - **Backend**: optional, on any host — **documented default: Cloudflare
   Workers** (the handler drops in unchanged). `wrangler.toml` at the repo root
   points `main` at `server/backend.ts` with no bindings, no KV and no secrets;
   `npm run backend:dry-run` bundles it locally (7 KiB) and
-  `npm run backend:deploy` ships it. Vercel Edge Functions remain the noted
+  `npm run backend:deploy` ships it. In production the site Worker reaches it
+  through the `BACKEND` service binding; its own custom domain is a temporary
+  diagnostic surface and is detached once the site is verified, leaving the
+  binding as the only public path. Vercel Edge Functions remain the noted
   alternative (same `fetch(Request)` shape, adapter only).
-- **Workers Builds (the recommended CI/CD)**: connect the repository to the Worker once —
+- **Workers Builds (the recommended backend CI/CD)**: connect the repository to the Worker once —
   Workers → `cloud-wasm-gis-backend` → Settings → Build → Connect Git repository — and Cloudflare
   builds and deploys on push, with no API token anywhere. The form takes exactly:
 
@@ -226,54 +238,56 @@ UI when present: "Log in with Copernicus" (broker) is primary, the collapsed
 
   Environment: `NODE_VERSION=22` (the repo declares `engines.node >= 22`). Workers Builds runs
   `build` then `deploy` only — it does not run the test suite, which stays GitHub Actions' job
-  (`pages.yml` runs `vp test` before the build, `backend.yml` bundles on every `server/**` change).
-  Keep it that way: the Playwright suite needs a browser, and a deploy that also has to pass it
-  would spend Cloudflare build minutes on tests that already gate the page.
-- **Deploy pipeline (the alternative)**: `.github/workflows/backend.yml` runs on any change to
-  `server/**` or `wrangler.toml`. It always bundles (so a Node import or a stray `env` write fails
-  without an account) and smokes the deployed `/api/health` when `BACKEND_URL` is set. Its deploy
-  step is now **opt-in behind the repository variable `DEPLOY_BACKEND_VIA_ACTIONS=true`**, so it
-  cannot race Workers Builds: with Builds connected, leave the variable unset and do not add
+  (`deploy.yml` runs `vp test` before the site build, `backend.yml` bundles on every `server/**`
+  change). Keep it that way: the Playwright suite needs a browser, and a backend deploy that also
+  has to pass it would spend Cloudflare build minutes on tests that already gate the page.
+- **Deploy pipeline (the backend alternative)**: `.github/workflows/backend.yml` runs on any change
+  to `server/**` or `wrangler.toml`. It always bundles (so a Node import or a stray `env` write
+  fails without an account) and smokes the deployed `/api/health` when `BACKEND_URL` is set. Its
+  deploy step is now **opt-in behind the repository variable `DEPLOY_BACKEND_VIA_ACTIONS=true`**,
+  so it cannot race Workers Builds: with Builds connected, leave the variable unset and do not add
   `CLOUDFLARE_API_TOKEN` at all. Choose this path only if the repository must stay deployable
   without a git integration (it needs the secrets `CLOUDFLARE_API_TOKEN` with Workers:Edit and
   `CLOUDFLARE_ACCOUNT_ID`, which is already set).
-- **Deployed instance (2026-12-09)**: `https://cloud-wasm-gis-backend.3092268416.workers.dev`,
-  version `89e798cc-7478-4da5-a011-79bd37864410`, deployed by hand with `npx wrangler deploy` after
-  `npx wrangler login` (OAuth, no API token). Health, CORS/preflight and allowlist behaviour were
-  curled through a local egress proxy — `*.workers.dev` is not reachable directly from the author's
-  network, which is a network fact, not a Worker one. To let CI redeploy it, add the two secrets
-  below; the deploy step already exists and skips while they are absent
-  (only `CLOUDFLARE_API_TOKEN` is still missing — the account id is set).
-  **The page uses it**: repository variable `BACKEND_URL` points at that URL, so
-  the Pages build writes `dist/config.json` and the live site at
-  `https://zhu181.github.io/cloud-wasm-gis/` renders the broker button next to
-  the paste box (verified against the deployed pair, not a stub). Unsetting the
-  variable restores the tested no-backend default on the next build.
-- **Configuring the page**: hosting a backend means putting a `config.json`
-  with `{"backendUrl": "https://<host>"}` into the Pages artifact. This repo
-  injects it at build time from the repository **variable** `BACKEND_URL`
-  (Settings → Actions → Variables) — unset, no file is written and the tested
-  no-backend default ships. Deliberately not a committed file: a regression in
-  the deploy must not be able to break discovery for everyone, and
-  `public/config.json` is gitignored for the local case (§4).
-- **CORS**: the backend must echo only `https://zhu181.github.io` (and
-  `http(s)://localhost:*` for dev) as `Access-Control-Allow-Origin`, with
-  `Vary: Origin`, `Allow-Methods: GET, POST, OPTIONS`,
-  `Allow-Headers: Content-Type, Range`, and
-  `Access-Control-Expose-Headers: content-range, content-length,
-  accept-ranges, etag, last-modified` — without the last one a cross-origin
-  reader cannot see `Content-Range`, so it cannot learn the asset size. Credentials are never involved, so
-  no `Allow-Credentials`; a wildcard `*` is not used so the allowlist stays
-  explicit.
-- **Rate limiting / abuse** (hosting-day, deferred in #16): the start
-  endpoint is credential-free, so an open relay costs rate limits, not
-  secrets. A per-IP rate limit on `POST /api/device/start` is the first
-  thing to add on a real host; nothing in the contract depends on it.
+- **Site deploy**: `.github/workflows/deploy.yml` runs on `main`, builds `dist/`, writes
+  `{"backendUrl":""}`, deploys `wrangler.assets.toml` with `CLOUDFLARE_API_TOKEN` +
+  `CLOUDFLARE_ACCOUNT_ID`, then smokes `/api/health` and `/`. A missing token is a hard failure;
+  `npm run site:dry-run` is the local bundle check. The token needs Workers Scripts:Edit, Workers
+  Routes:Edit, and DNS:Edit on the zone so Wrangler can attach `gis.zhu12345.us.ci`.
+- **Deployed backend (2026-12-12)**: `https://cloud-wasm-gis-backend.zhu12345.us.ci`, TLS 1.3 with
+  a Google Trust Services certificate, `GET /api/health` → `200 {"version":1}`, and the CDSE proxy
+  returns real catalogue JSON. The older `*.workers.dev` hostname still exists for rollback; it is
+  unreachable directly from the author's network, which is a network fact, not a Worker one. The
+  page no longer discovers the backend by URL: `dist/config.json` is `{"backendUrl":""}`, which
+  `src/backend-config.ts` resolves to `/api/health` on the page's own origin.
+- **Configuring the page**: same-origin is the production config, written by the deploy workflow.
+  A local backend still uses an untracked `public/config.json` with
+  `{"backendUrl": "http://localhost:5173"}` (§4). Do not reintroduce `BACKEND_URL`: with the
+  service binding the backend has no public frontend URL to configure.
+- **CORS**: the backend echoes `https://gis.zhu12345.us.ci` and, during the transition,
+  `https://zhu181.github.io`; dev uses `http(s)://localhost:*`. It sends `Vary: Origin`,
+  `Allow-Methods: GET, POST, OPTIONS`, `Allow-Headers: Content-Type, Range`, and
+  `Access-Control-Expose-Headers: content-range, content-length, accept-ranges, etag,
+  last-modified` — without the last one a cross-origin reader cannot see `Content-Range`, so it
+  cannot learn the asset size. Credentials are never involved, so no `Allow-Credentials`; a
+  wildcard `*` is not used so the allowlist stays explicit. Same-origin calls through the site
+  Worker do not need any of this; keep it until Pages is removed.
+- **Rate limiting / abuse**: `server/static.ts` applies a Workers Rate Limiting binding to every
+  `/api/*` request except `OPTIONS` and `/api/health`: 600 requests per 60 seconds per client IP,
+  JSON `429` with `Retry-After: 60`, fail-open if the limiter throws. The counter is per Cloudflare
+  location and approximate, not a worldwide quota; a strict global limit would need a Durable
+  Object. The device-start endpoint still gets the benefit without any state in the handler.
 
 ## 6. Hosting-day tightening (noted, not scheduled)
 
 - Carve `openeo.dataspace.copernicus.eu` (and `identity.…`) explicitly out of
   the proxy allowlist so the suffix rule and the stated policy coincide.
-- Rate limits per §5; a second deploy pipeline; the map doc's
-  "zero self-hosted backend" line gets its amendment note when #1 is next
-  touched.
+- Remove `PAGES_ORIGIN` from `server/backend.ts` after GitHub Pages is deleted.
+- Detach `cloud-wasm-gis-backend.zhu12345.us.ci` and set the backend's
+  `workers_dev = false` after the site Worker's health, proxy and rate-limit
+  paths pass, so the backend is service-binding-only. Re-enabling the hostname
+  is part of rollback, not the steady state.
+- Consider a Durable Object if the rate limit must be a single global counter,
+  and COOP/COEP/CSP now that the site Worker can set headers.
+- The map doc's "zero self-hosted backend" line gets its amendment note when #1
+  is next touched.

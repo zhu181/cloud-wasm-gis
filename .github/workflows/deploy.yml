@@ -1,0 +1,64 @@
+name: deploy
+
+# Ship the static site Worker and its same-origin API proxy (ADR-0018).
+#
+# The Worker bundle is built from `dist/` and deployed with Wrangler. The
+# Cloudflare deploy step is deliberately not skipped when the token is missing:
+# a green workflow must mean the public site is actually running this commit.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Shipping dependencies must be clean (ADR-0016 pins the transitive fixes).
+      - name: Audit shipping dependencies
+        run: npm audit --audit-level=high --omit=dev
+      # Format + lint + types; `vp check` is the single gate (ADR-0008).
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - name: Install the browser Playwright drives
+        run: ./node_modules/.bin/vp exec playwright install --with-deps chromium
+      - name: Smoke test the built site
+        run: |
+          npm run test:e2e -- --reporter=list
+      # The page and the API now share one origin, so discovery uses an empty
+      # backendUrl and resolves `/api/health` relative to the page.
+      - name: Write the same-origin backend config
+        run: printf '{"backendUrl":""}\n' > dist/config.json
+      - name: Bundle the static Worker
+        run: npx wrangler deploy --config wrangler.assets.toml --dry-run
+      - name: Deploy the static Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN is not set; the public site cannot be deployed."
+            exit 1
+          fi
+          npx wrangler deploy --config wrangler.assets.toml
+      - name: Smoke the public site
+        run: |
+          set -euo pipefail
+          curl -fsS https://gis.zhu12345.us.ci/api/health
+          curl -fsS https://gis.zhu12345.us.ci/ -o /tmp/site-index.html
+          grep -q "Cloud WASM GIS" /tmp/site-index.html
