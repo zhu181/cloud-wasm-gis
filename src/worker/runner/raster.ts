@@ -477,7 +477,136 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
       rt.log.info(`reading ${assetKey} of ${item.id}`, { href });
       return windowFromTiff(tiff, q, rt);
     },
+
+    async writeCOG(q) {
+      rt.checkCancel();
+      const width = cogSize(q.width, "width");
+      const height = cogSize(q.height, "height");
+      const bands = q.bands === undefined ? 1 : cogSize(q.bands, "bands");
+      const samples = width * height * bands;
+      if (!q.values || q.values.length !== samples) {
+        throw invalidInput(
+          `writeCOG: ${q.values?.length ?? 0} values do not fill ${width}x${height} x ${bands} band(s) = ${samples}`,
+          "values are row-major pixels, band-interleaved when bands > 1",
+        );
+      }
+      if (!Number.isInteger(q.epsg) || q.epsg < 1 || q.epsg > 65535) {
+        throw invalidInput(
+          `writeCOG: epsg must be an integer 1..65535 (got ${String(q.epsg)})`,
+          "a window whose CRS has no EPSG code cannot be encoded; reproject it first",
+        );
+      }
+      // RasterWindow.transform is already [x0, pxW, rowRot, y0, colRot, pxH],
+      // the order CogBuilder.set_geo_transform wants, so it passes through.
+      const transform = q.transform;
+      if (!transform || transform.length !== 6) {
+        throw invalidInput(
+          "writeCOG: transform must be the 6-value geotransform [x0, pxW, rowRot, y0, colRot, pxH]",
+          "window.transform is already in that order — pass it straight through",
+        );
+      }
+      if (transform[1] === 0 || transform[5] === 0) {
+        throw invalidInput("writeCOG: transform has a zero pixel size");
+      }
+      // A COG's georeferencing is ModelPixelScale + ModelTiepoint, which cannot
+      // express rotation: the writer would silently drop transform[2]/[4].
+      if ((transform[2] ?? 0) !== 0 || (transform[4] ?? 0) !== 0) {
+        throw invalidInput(
+          "writeCOG: a rotated geotransform cannot be encoded (ModelPixelScale has no rotation term)",
+          "resample the window to a north-up grid first",
+        );
+      }
+      const compression = q.compression ?? "deflate";
+      if (compression !== "deflate" && compression !== "lzw" && compression !== "none") {
+        throw invalidInput(
+          `writeCOG: unsupported compression "${String(compression)}"`,
+          'supported: "deflate", "lzw", "none"',
+        );
+      }
+      if (q.nodata !== undefined && !Number.isFinite(q.nodata)) {
+        throw invalidInput(`writeCOG: nodata must be a finite number (got ${String(q.nodata)})`);
+      }
+      // deck.gl's COGLayer (the GPU half of ctx.map.addLayer) infers a render
+      // pipeline from the sample format and only handles unsigned integers
+      // (geotiff/render-pipeline.js "non-unsigned integers not yet supported"),
+      // so a drawable COG must hold u8/u16 samples. f64 stays the default: it is
+      // the lossless export/round-trip encoding of a Float64Array window.
+      const dtype = q.dtype ?? "f64";
+      if (dtype !== "f64" && dtype !== "u8" && dtype !== "u16") {
+        throw invalidInput(
+          `writeCOG: unsupported dtype "${String(dtype)}"`,
+          'supported: "f64" (lossless, for export), "u8"/"u16" (whole numbers, drawable)',
+        );
+      }
+      const integerMax = dtype === "u8" ? 255 : dtype === "u16" ? 65535 : 0;
+      if (dtype !== "f64") {
+        for (let i = 0; i < q.values.length; i++) {
+          const v = q.values[i];
+          if (!Number.isInteger(v) || v < 0 || v > integerMax) {
+            throw invalidInput(
+              `writeCOG: dtype "${dtype}" stores whole numbers 0..${integerMax}; value ${String(v)} at index ${i} is outside that range`,
+              `quantize the window first (Math.round) or keep the raw values with dtype "f64"`,
+            );
+          }
+        }
+        if (
+          q.nodata !== undefined &&
+          (!Number.isInteger(q.nodata) || q.nodata < 0 || q.nodata > integerMax)
+        ) {
+          throw invalidInput(
+            `writeCOG: dtype "${dtype}" cannot store nodata ${String(q.nodata)} (whole numbers 0..${integerMax})`,
+          );
+        }
+      }
+      if (samples * 8 > rt.memoryBudget) {
+        throw quotaError(
+          `writeCOG: ${width}x${height} x ${bands} band(s) is ${((samples * 8) / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
+        );
+      }
+
+      const lib = await ensureLib(rt);
+      rt.checkCancel();
+      const builder = new lib.CogBuilder(width, height, bands);
+      try {
+        builder.set_epsg(q.epsg);
+        builder.set_geo_transform(Float64Array.from(transform));
+        if (q.nodata !== undefined) builder.set_nodata(q.nodata);
+        builder.set_compression(compression);
+        rt.checkCancel();
+        const encoded =
+          dtype === "u8"
+            ? builder.write_u8(Uint8Array.from(q.values))
+            : dtype === "u16"
+              ? builder.write_u16(Uint16Array.from(q.values))
+              : builder.write_f64(Float64Array.from(q.values));
+        if (encoded.byteLength > rt.memoryBudget) {
+          throw quotaError(
+            `writeCOG: the encoded COG is ${(encoded.byteLength / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
+          );
+        }
+        rt.log.debug(
+          `encoded ${width}x${height} x ${bands} band(s) as a ${compression} ${dtype} COG`,
+          {
+            bytes: encoded.byteLength,
+          },
+        );
+        // A standalone ArrayBuffer (not a view into the wasm heap) is what the
+        // script can keep, post to ctx.map.addLayer, or export.
+        return encoded.slice().buffer;
+      } finally {
+        builder.free();
+      }
+    },
   };
+}
+
+/** writeCOG dimensions: integers above zero, rejected here rather than handed
+ *  to the wasm builder as a raster it would encode silently wrong. */
+function cogSize(value: unknown, what: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw invalidInput(`writeCOG: ${what} must be a positive integer (got ${String(value)})`);
+  }
+  return value;
 }
 
 /** Local NDVI over aligned windows: ('nir' - 'red') / ('nir' + 'red'); 0/0

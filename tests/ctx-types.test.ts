@@ -40,6 +40,8 @@ const implemented = [
   "RunApi",
   "ToolResult",
   "V1ToolId",
+  // #37 — ctx.raster.writeCOG (docs/ctx-api.md §3)
+  "writeCOG",
 ];
 
 const errorCodes = [

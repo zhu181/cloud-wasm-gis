@@ -116,13 +116,22 @@ interface RasterApi {
 
   stats(handle: RasterHandle, band?: number): { min: number; max: number; mean: number; valid: number };
 
-  /** Encode a single-band raster as a COG. Synchronous wasm encode. */
+  /** Encode a window as a COG — the bytes `ctx.map.addLayer(name, bytes)` takes
+   *  (with `dtype` "u8"/"u16": deck.gl draws unsigned integers only; the default
+   *  "f64" is the lossless export encoding). `transform` is the window
+   *  geotransform (`window.transform`, passed straight through); `values` are
+   *  row-major pixels, band-interleaved when `bands > 1`. The encode itself is a
+   *  synchronous kernel call; the wasm module loads on first use, so the method
+   *  is async. */
   writeCOG(q: {
     values: Float64Array;
-    width: number; height: number; bands?: number;
-    epsg: number; transform: Float64Array; nodata?: number;
-    compression?: "deflate" | "lzw" | "none";
-  }): ArrayBuffer;                                                   // [pinned] CogBuilder
+    width: number; height: number; bands?: number;   // bands default 1
+    epsg: number;                                    // 1..65535
+    transform: Float64Array;                         // [x0, pxW, rowRot, y0, colRot, pxH]
+    nodata?: number;
+    compression?: "deflate" | "lzw" | "none";        // default "deflate"
+    dtype?: "f64" | "u8" | "u16";                    // default "f64"
+  }): Promise<ArrayBuffer>;                                          // [pinned] CogBuilder
 }
 ```
 
@@ -140,6 +149,17 @@ Rules the implementation must honour:
 - `open()`/`window()` produce handles holding wasm memory; the runner disposes them at script end even if the
   script forgets (§9).
 - `readBand` is blocking: it returns a plain `Float64Array` copy that survives the handle.
+- `writeCOG` encodes through the pinned `CogBuilder` (tiled, with overviews and GDAL ghost metadata), so its
+  bytes are a real COG — any downstream reader takes them unchanged. Shape, values length, `epsg`, `transform`,
+  `compression` and `dtype` are validated before the wasm call (`INVALID_INPUT`); the pixel array and the
+  encoded bytes are budget-checked (`QUOTA`); the builder is disposed in a `finally`. A rotated `transform` is
+  refused rather than silently flattened: a COG's `ModelPixelScale` has no rotation term.
+  The GPU half of `ctx.map.addLayer` infers its render pipeline from the sample format and deck.gl supports
+  unsigned integers only (`render-pipeline.js`: "non-unsigned integers not yet supported"), so `dtype` "u8" /
+  "u16" is what a drawable layer uses; those require whole-number `values` (and `nodata`) in range — writeCOG
+  refuses to truncate silently. The default "f64" is lossless: export it, chain it into `ctx.plugin.run`, or
+  read it back with `window(bytes)`; for a floating-point window that belongs on the map, `ctx.map.addLayer`
+  takes a `MapImage` + palette instead (§3b).
 
 ## 3b. `ctx.map` — layers produced by a run
 
