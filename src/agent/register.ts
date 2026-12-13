@@ -21,7 +21,7 @@ interface WindowLike {
 }
 
 /**
- * Registers the two tools and resolves to the function that unregisters them.
+ * Registers the three tools and resolves to the function that unregisters them.
  * Resolves to a no-op when the platform offers no tool surface at all.
  */
 export async function registerAgentTools(
@@ -46,7 +46,7 @@ export async function registerAgentTools(
     try {
       await context.registerTool(tool, { signal: controller.signal });
     } catch {
-      // One tool failing to register must not take the other down with it.
+      // One tool failing to register must not take the others down with it.
     }
   }
 

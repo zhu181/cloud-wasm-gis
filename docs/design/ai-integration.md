@@ -25,7 +25,7 @@ agent ──tool call──▶ page (execute) ──postMessage──▶ worker 
 Not in scope: a Node MCP server, a headless kernel, per-member `ctx` tools, a chat box, prompt handling, an agent
 UI. There is no new surface to look at — the Run appears in the console, exactly like a Run from the Run button.
 
-## 2. The two tools
+## 2. The three tools
 
 ### 2.1 `run_script`
 
@@ -33,7 +33,7 @@ UI. There is no new surface to look at — the Run appears in the console, exact
 {
   "name": "run_script",
   "title": "Run a GIS script",
-  "description": "Run a JavaScript script against the browser's GIS runtime. `ctx` is the only global (see get_ctx_api). Returns logs, the STAC items produced, and the ids of layers added to the map. Typical script: `const items = await ctx.stac.search({...}); const r = await ctx.run('ndvi', {input: items[0]}); await ctx.map.addLayer(r, {name: 'NDVI'});`",
+  "description": "Run a JavaScript script against the browser's GIS runtime. `ctx` is the only global (see get_ctx_api). Returns logs, the STAC items produced, the ids of layers added to the map, and descriptors of downloadable artifacts. Typical script: `const items = await ctx.stac.search({...}); const r = await ctx.run('ndvi', {input: items[0]}); await ctx.map.addLayer(r, {name: 'NDVI'});`",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -56,6 +56,9 @@ Returns, as a plain object MCP will serialise as structured content:
   "layerIds": ["ndvi-1"],       // what ctx.map.addLayer announced
   "stacItems": 12,              // what the Run's result field held
   "elapsedMs": 840,
+  "artifacts": [                // issue #36; descriptors only, never bytes
+    { "name": "ndvi-a1b2c3d4", "kind": "png", "mime": "image/png", "bytes": 1101005, "layerId": "…" }
+  ],
   "error": "TypeError: …"       // present only when status !== "ok"
 }
 ```
@@ -80,6 +83,15 @@ Returns, as a plain object MCP will serialise as structured content:
 Returns `{ "text": "…" }`. `section` slices at the matching `##` heading; no match returns the whole document
 rather than an error — an agent that guesses wrong should still get the reference.
 
+### 2.3 `get_artifact`
+
+`get_artifact({ runId?, name, kind? })` returns one artifact's bytes as base64, with its name, MIME type and byte
+count. Omitting `runId` means the most recent Run. A layer's raster and its provenance Item can share a `name`
+(their filenames differ by extension); `kind` (`png`, `cog`, `stac-item`, `stac-items`) picks one, and without it
+the raster wins. The cap is 4 MiB; above it the tool returns an error naming the actual size and pointing at the
+page download, because a tool result is an answer, not a payload. The cap is injectable for tests
+(`createAgentTools(bridge, { maxArtifactBytes })`) so no test allocates 4 MiB.
+
 **The body is `docs/ctx-api.md` imported with `?raw`.** There is no second copy of the API to keep in step: the
 same file a human reads is the file the agent reads, and `ctx.d.ts` stays the editor's source of truth for types.
 If that file grows past a comfortable tool result, the fix is a `##`-heading split, not a new document.
@@ -90,7 +102,7 @@ If that file grows past a comfortable tool result, the fix is a `##`-heading spl
 
 | Path | Role |
 |---|---|
-| `src/agent/tools.ts` | The two tool definitions and their `execute` bodies. No React, no DOM beyond `document`. |
+| `src/agent/tools.ts` | The three tool definitions and their `execute` bodies. No React, no DOM beyond `document`. |
 | `src/agent/register.ts` | Feature detect, polyfill fallback, `registerTool` calls, `AbortController` kept for the page lifetime. |
 | `src/App.tsx` | Builds the bridge and calls `registerAgentTools(bridge)` once inside an effect. Fire-and-forget; failure is logged, never thrown. `main.tsx` is untouched: registration lives where the worker is. |
 | `src/agent/relay-embed.html` | The relay `<script>` tag for a local copy of `index.html` (§6). Not shipped. |
@@ -164,7 +176,7 @@ The agent gains no capability a student does not already have. Concretely:
 
 > **Driving this page from Claude Code, Codex CLI, Cursor or Windsurf.** Install
 > `@mcp-b/webmcp-local-relay` and add `src/agent/relay-embed.html`'s script tag to a local copy of `index.html`; the
-> relay bridges this page's two tools over `127.0.0.1:9333` to your client's stdio. Keep it loopback-bound, pass
+> relay bridges this page's tools over `127.0.0.1:9333` to your client's stdio. Keep it loopback-bound, pass
 > `--widget-origin` with this app's origin, and remember that a public page opening a loopback socket may require
 > the Local Network Access permission. Defaults to know: `allowedOrigins` is `*` (so name the origin), 60 s per
 > request, and both sides must share a major version — the tag's `@N` has to match the relay you install.
@@ -175,11 +187,12 @@ We do not ship `embed.js`; the `?raw` note above and this paragraph are the enti
 
 | Level | Test |
 |---|---|
-| Unit (`happy-dom`) | Register both tools against a stub `document.modelContext`; assert names, JSON schemas, annotation flags, and that a rejection from the bridge becomes `status: "error"` with the message in `error`, never a throw. |
+| Unit (`happy-dom`) | Register all three tools against a stub `document.modelContext`; assert names, JSON schemas, annotation flags, and that a rejection from the bridge becomes `status: "error"` with the message in `error`, never a throw. |
 | Unit | `get_ctx_api` returns the full document; `{section:"stac"}` returns a strict subset that starts at that heading; an unknown section returns the full text. |
-| E2E (Playwright) | On `npm run dev`, `page.evaluate` → `document.modelContext.getTools()` lists exactly `run_script` and `get_ctx_api`; `executeTool(run_script, {script: "<search>"})` resolves with `status:"ok"` and non-empty `layerIds`; a deliberately broken script resolves `status:"error"` and the console shows the same text. This runs on stable Chrome — no agent, no flag. |
+| Unit | `get_artifact` returns base64 that decodes to the artifact bytes; the injected cap yields an error naming the real size and the page download. |
+| E2E (Playwright) | On `npm run dev`, `page.evaluate` → `document.modelContext.getTools()` lists exactly `run_script`, `get_ctx_api` and `get_artifact`; `executeTool(run_script, {script: "<search>"})` resolves with `status:"ok"`, non-empty `layerIds` and artifact descriptors; a deliberately broken script resolves `status:"error"` and the console shows the same text. This runs on stable Chrome — no agent, no flag. |
 | E2E | Concurrent: start a Run from the Run button, immediately `executeTool(run_script)`, assert `status:"error"` and the message about a run in progress; the human Run still completes. |
-| E2E (standard MCP) | `tests/mcp.spec.ts`: an `@modelcontextprotocol/sdk` client spawns `webmcp-local-relay` over stdio, the page loads the package's own `dist/browser/embed.js`, and `tools/list` contains `run_script` + `get_ctx_api`. A real `run_script` call then lands an NDVI layer. This is the wire Claude Code, Cursor and Windsurf speak — not the page's `document.modelContext`, and not a manual step. |
+| E2E (standard MCP) | `tests/mcp.spec.ts`: an `@modelcontextprotocol/sdk` client spawns `webmcp-local-relay` over stdio, the page loads the package's own `dist/browser/embed.js`, and `tools/list` contains all three names. A real `run_script` call then lands an NDVI layer, and `get_artifact` returns its PNG. This is the wire Claude Code, Cursor and Windsurf speak — not the page's `document.modelContext`, and not a manual step. |
 | Manual | ChatGPT Desktop against `http://localhost:5173` (site tools): ask for an NDVI layer, confirm the layer, the console lines and the Worker panel agree. |
 
 The Playwright layer is why the polyfill is a dependency and not an afterthought: without it, none of this is
