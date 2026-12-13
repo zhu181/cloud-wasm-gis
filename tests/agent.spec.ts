@@ -3,7 +3,7 @@ import { collectErrors } from "./helpers/console.ts";
 
 /**
  * The agent surface (docs/design/ai-integration.md §7, ADR-0017): the page
- * registers two WebMCP tools, and a tool call is a Run — same worker, same ctx,
+ * registers three WebMCP tools, and a tool call is a Run — same worker, same ctx,
  * same layer registry as the Run button.
  *
  * Driven through `document.modelContext` exactly as an agent would, not through
@@ -16,7 +16,26 @@ interface ToolContext {
   executeTool(tool: unknown, input?: Record<string, unknown>): Promise<string>;
 }
 
-type ToolResult = { status?: string; error?: string; text?: string; layerIds?: string[] };
+interface ArtifactDescriptor {
+  name: string;
+  kind: "png" | "cog" | "stac-item" | "stac-items";
+  mime: string;
+  bytes: number;
+  layerId?: string;
+}
+
+type ToolResult = {
+  status?: string;
+  error?: string;
+  text?: string;
+  layerIds?: string[];
+  runId?: string;
+  artifacts?: ArtifactDescriptor[];
+  name?: string;
+  mime?: string;
+  bytes?: number;
+  base64?: string;
+};
 
 async function toolNames(page: Page) {
   return page.evaluate(async () => {
@@ -68,7 +87,7 @@ return scene;
 `;
 
 test.describe("agent tools", () => {
-  test("registers exactly run_script and get_ctx_api", async ({ page }) => {
+  test("registers exactly the three tools", async ({ page }) => {
     // The 30 s default is shared with page.goto, the registration poll, and the
     // tool call; a saturated 18-worker run can spend it before the call. The
     // poll keeps its own 30 s bound, so a real registration failure still fails
@@ -92,7 +111,7 @@ test.describe("agent tools", () => {
         },
         { timeout: 30_000 },
       )
-      .toEqual(["get_ctx_api", "run_script"]);
+      .toEqual(["get_artifact", "get_ctx_api", "run_script"]);
 
     const api = await callTool(page, "get_ctx_api", { section: "stac" });
     expect(api.text).toContain("ctx.stac");
@@ -120,7 +139,7 @@ test.describe("agent tools", () => {
         },
         { timeout: 30_000 },
       )
-      .toBe(2);
+      .toBe(3);
 
     const result = await callTool(page, "run_script", { script: 'throw new Error("boom")' });
     expect(result.status).toBe("error");
@@ -149,7 +168,7 @@ test.describe("agent tools", () => {
         },
         { timeout: 30_000 },
       )
-      .toBe(2);
+      .toBe(3);
 
     // Start the agent's Run and do not wait for it: the refusal has to happen
     // while it is genuinely in flight, which the network guarantees.
@@ -174,6 +193,48 @@ test.describe("agent tools", () => {
     // The layer the script added is in the main-thread registry, like any Run's.
     await expect(page.getByTestId("layer-item").first()).toBeVisible({ timeout: 240_000 });
     await expect(page.getByTestId("run-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("a layer is a descriptor, and get_artifact returns its bytes", async ({ page }) => {
+    test.setTimeout(120_000);
+    const consoleErrors = collectErrors(page);
+    await page.route("**/config.json", (route) => route.fulfill({ status: 404, body: "" }));
+    await page.goto("/");
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (await toolNames(page))?.length ?? 0;
+          } catch {
+            return 0;
+          }
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(3);
+
+    const run = await callTool(page, "run_script", {
+      script:
+        'await ctx.map.addLayer("NDVI", { values: new Float64Array([0, 1, 0, 1]), width: 2, height: 2 }, ' +
+        '{ bbox: [-1, -1, 1, 1], palette: "gray" });',
+    });
+    expect(run.status).toBe("ok");
+    const png = run.artifacts?.find((artifact) => artifact.kind === "png");
+    expect(png).toBeDefined();
+    expect(png?.mime).toBe("image/png");
+    expect(png?.bytes).toBeGreaterThan(0);
+
+    const fetched = await callTool(page, "get_artifact", {
+      runId: run.runId,
+      name: png?.name,
+    });
+    expect(fetched.name).toBe(png?.name);
+    expect(fetched.mime).toBe("image/png");
+    expect(fetched.bytes).toBe(png?.bytes);
+    expect(fetched.base64?.slice(0, 8)).toBe("iVBORw0K");
+    expect(Buffer.from(fetched.base64 ?? "", "base64").byteLength).toBe(png?.bytes);
+
     expect(consoleErrors).toEqual([]);
   });
 });
