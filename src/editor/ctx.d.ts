@@ -117,6 +117,27 @@ interface RasterApi {
    *  `ctx.map.addLayer(name, bytes)`. Costs the whole file, so `window()` stays
    *  the default read path (ctx-api §3). */
   load(item: StacItem, opts?: { asset?: string }): Promise<CogBytes>;
+
+  /** Encode a computed window as a COG — the bytes `ctx.map.addLayer(name,
+   *  bytes)` takes (`window.transform` passes through unchanged). `values` are
+   *  row-major pixels, band-interleaved when `bands > 1`. The wasm module loads
+   *  on first use, so this is async even though the encode itself is a
+   *  synchronous kernel call (ctx-api §3). */
+  writeCOG(q: {
+    values: Float64Array;
+    width: number;
+    height: number;
+    bands?: number; // default 1
+    epsg: number; // 1..65535
+    transform: Float64Array; // [x0, pxW, rowRot, y0, colRot, pxH]
+    nodata?: number;
+    compression?: "deflate" | "lzw" | "none"; // default "deflate"
+    /** Sample type. "f64" (default) is lossless — for export and `window()`
+     *  round-trips. deck.gl draws unsigned-integer samples only, so a COG
+     *  meant for `ctx.map.addLayer` uses "u8"/"u16", whose `values` must be
+     *  whole numbers in 0..255 / 0..65535 (quantize first). */
+    dtype?: "f64" | "u8" | "u16";
+  }): Promise<ArrayBuffer>;
 }
 
 /** One-band image produced by a run. Values are aligned with the declared
