@@ -433,6 +433,28 @@ header {
   cursor: default;
 }
 
+.row.layer {
+  flex-wrap: wrap;
+}
+
+.row.layer .row-meta {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 0.25rem;
+}
+
+.row-actions {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.row-actions button.quiet,
+.panel-summary button.quiet {
+  padding: 0.1rem 0.4rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
 .row.plugin .row-meta {
   overflow: hidden;
   text-overflow: ellipsis;
