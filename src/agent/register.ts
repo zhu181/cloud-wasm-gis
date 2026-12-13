@@ -9,7 +9,7 @@
 // Browsers are reached through a narrow structural view of the globals: the
 // unit tests run under node, where `document` and `window` do not exist.
 
-import { createAgentTools, type AgentBridge } from "./tools.ts";
+import { createAgentTools, type AgentBridge, type AgentToolOptions } from "./tools.ts";
 
 interface DocLike {
   modelContext?: WebMCP.ModelContext;
@@ -21,11 +21,12 @@ interface WindowLike {
 }
 
 /**
- * Registers the two tools and resolves to the function that unregisters them.
+ * Registers the three tools and resolves to the function that unregisters them.
  * Resolves to a no-op when the platform offers no tool surface at all.
  */
 export async function registerAgentTools(
   bridge: AgentBridge,
+  options: AgentToolOptions = {},
   doc: DocLike = (globalThis as { document?: DocLike }).document ?? {},
 ): Promise<() => void> {
   if (doc.modelContext === undefined) {
@@ -42,11 +43,11 @@ export async function registerAgentTools(
   if (context === undefined) return () => {};
 
   const controller = new AbortController();
-  for (const tool of createAgentTools(bridge)) {
+  for (const tool of createAgentTools(bridge, options)) {
     try {
       await context.registerTool(tool, { signal: controller.signal });
     } catch {
-      // One tool failing to register must not take the other down with it.
+      // One tool failing to register must not take the others down with it.
     }
   }
 

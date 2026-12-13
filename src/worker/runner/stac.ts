@@ -192,6 +192,8 @@ export function createStacApi(rt: StacRuntime): StacApi {
       rt.log.info(`${items.length} of ${result.matched} scene(s) match`, {
         kind: "stac-items",
         items,
+        matched: result.matched,
+        ...(result.next === undefined ? {} : { next: result.next }),
       });
       return result;
     },

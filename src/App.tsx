@@ -15,6 +15,13 @@ import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
 import type { MapLayer } from "./map/layers.ts";
 import { layerProvenance } from "./map/layers.ts";
+import {
+  ArtifactRegistry,
+  formatBytes,
+  type Artifact,
+  type ArtifactKind,
+} from "./map/artifacts.ts";
+import { saveArtifact } from "./map/download.ts";
 import { LoginPanel } from "./shell/LoginPanel.tsx";
 import { JobPanel } from "./shell/JobPanel.tsx";
 import { PluginPanel } from "./shell/PluginPanel.tsx";
@@ -48,6 +55,21 @@ function readBasemap(): BasemapId {
     // Private mode: no storage, no memory. The default still applies.
   }
   return DEFAULT_BASEMAP;
+}
+
+/**
+ * Test seam for the get_artifact byte cap (ADR-0019 §5): a page opened with
+ * `?maxArtifactBytes=` lowers the cap so an e2e test can reach the refusal.
+ */
+function readArtifactCap(): number | undefined {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("maxArtifactBytes");
+    if (raw === null) return undefined;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** One agent tool call's Run, while it is in flight. */
@@ -124,6 +146,9 @@ export default function App() {
   // The agent's Run, when one is in flight (docs/design/ai-integration.md §3.2).
   // One at a time, like the human's: the bridge refuses to start a second.
   const agentRunRef = useRef<AgentRun | null>(null);
+  const runIdRef = useRef<string | null>(null);
+  // The page's artifact store (ADR-0019): one per page, like the worker.
+  const artifactsRef = useRef(new ArtifactRegistry());
   const elapsedMs = useElapsed(running, workerFacts.startedAt);
 
   function sinceRunStart(): number {
@@ -146,9 +171,21 @@ export default function App() {
       layerIds: pending.layerIds,
       stacItems: settle.stacItems ?? 0,
       elapsedMs: settle.elapsedMs,
+      artifacts: artifactsRef.current.forRun(pending.runId),
     };
     if (settle.error !== undefined) outcome.error = settle.error;
     pending.resolve(outcome);
+  }
+
+  /**
+   * One step for every layer row: state, artifacts, the ack that resolves the
+   * worker's ctx.map.addLayer promise, and the agent's layer ids.
+   */
+  function registerLayer(layer: MapLayer): void {
+    setLayers((prev) => [...prev, layer]);
+    artifactsRef.current.addLayer(layer);
+    workerRef.current?.layerAdded(layer.runId, layer.requestId, layer.id);
+    agentRunRef.current?.layerIds.push(layer.id);
   }
 
   useEffect(() => {
@@ -211,6 +248,7 @@ export default function App() {
               layerIds: [],
               stacItems: 0,
               elapsedMs: 0,
+              artifacts: [],
               error,
             });
           if (client === null) return refuse("the worker is not ready");
@@ -224,15 +262,19 @@ export default function App() {
             return refuse("a run is already in progress");
           }
           pending.runId = runId;
+          runIdRef.current = runId;
           signal.addEventListener("abort", () => client.cancel(runId), { once: true });
         });
       },
       cancel() {
         workerRef.current?.cancel(agentRunRef.current?.runId ?? "");
       },
+      getArtifact(query) {
+        return artifactsRef.current.get(query.runId, query.name, query.kind);
+      },
     };
-    void registerAgentTools(bridge).catch((error: unknown) =>
-      console.warn("agent tools not registered:", error),
+    void registerAgentTools(bridge, { maxArtifactBytes: readArtifactCap() }).catch(
+      (error: unknown) => console.warn("agent tools not registered:", error),
     );
     // runScript only reads refs and stable setters, like handleMessage above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -253,10 +295,21 @@ export default function App() {
         setLogs((prev) => [...prev.slice(-199), line]);
         agentRunRef.current?.onLog(line);
         agentRunRef.current?.logs.push(line);
-        const data = msg.data as { kind?: string; items?: unknown; job?: unknown } | undefined;
+        const data = msg.data as
+          | { kind?: string; items?: unknown; job?: unknown; matched?: unknown; next?: unknown }
+          | undefined;
         if (data?.kind === "stac-items" && Array.isArray(data.items)) {
           const found = data.items as StacItem[];
           setItems(found);
+          const runId = runIdRef.current;
+          if (runId !== null) {
+            artifactsRef.current.setSearch(
+              runId,
+              found,
+              typeof data.matched === "number" ? data.matched : found.length,
+              typeof data.next === "string" ? data.next : undefined,
+            );
+          }
           setSelectedItemId((current) =>
             current !== null && found.some((item) => item.id === current)
               ? current
@@ -283,12 +336,11 @@ export default function App() {
             name: msg.name,
             provenance: layerProvenance(msg.item),
             bytes: msg.payload.bytes,
+            item: msg.item,
             opacity: 1,
             runId: msg.runId,
           };
-          setLayers((prev) => [...prev, layer]);
-          workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
-          agentRunRef.current?.layerIds.push(id);
+          registerLayer(layer);
           break;
         }
         if (msg.payload.kind !== "png") {
@@ -310,13 +362,12 @@ export default function App() {
           provenance: layerProvenance(msg.item),
           url,
           bbox: msg.payload.bbox,
+          bytes: msg.payload.png,
+          item: msg.item,
           opacity: 1,
           runId: msg.runId,
         };
-        setLayers((prev) => [...prev, layer]);
-        // The ack is what resolves the worker's ctx.map.addLayer promise.
-        workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
-        agentRunRef.current?.layerIds.push(id);
+        registerLayer(layer);
         break;
       }
       case "result":
@@ -367,6 +418,7 @@ export default function App() {
     setRunning(true);
     startedAtRef.current = Date.now();
     const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
+    runIdRef.current = runId;
     setWorkerFacts((prev) => ({
       ...prev,
       phase: "running",
@@ -386,10 +438,34 @@ export default function App() {
     bboxRef.current = next; // runScript reads the ref, so update it before running
     setBbox(next);
     setItems([]);
+    artifactsRef.current.clearSearch();
     selectedRef.current = null;
     setSelectedItemId(null);
     // Stage 1 of the star chain happens on draw: a search, no click required.
     if (!runningRef.current) runScript(searchScript(search), next);
+  }
+
+  /** One export, one rail line (ADR-0019 §3). Disabled controls never get here. */
+  function exportArtifact(artifact: Artifact | undefined): void {
+    if (artifact === undefined) return;
+    const filename = saveArtifact(artifact);
+    setLogs((prev) => [
+      ...prev.slice(-199),
+      `exported ${filename}, ${formatBytes(artifact.data.byteLength)}`,
+    ]);
+  }
+
+  function exportLayer(layerId: string, kind: ArtifactKind): void {
+    exportArtifact(artifactsRef.current.getLayer(layerId, kind));
+  }
+
+  function removeLayer(layerId: string): void {
+    const layer = layers.find((candidate) => candidate.id === layerId);
+    if (layer === undefined) return;
+    // The page created this URL for the layer; dropping the layer drops it too.
+    if (layer.kind === "png") URL.revokeObjectURL(layer.url);
+    artifactsRef.current.removeLayer(layerId);
+    setLayers((prev) => prev.filter((candidate) => candidate.id !== layerId));
   }
 
   return (
@@ -484,8 +560,9 @@ export default function App() {
               items={items}
               selectedId={selectedItemId}
               onSelect={(id) => setSelectedItemId(id)}
+              onDownload={() => exportArtifact(artifactsRef.current.currentSearch())}
             />
-            <LayerPanel layers={layers} />
+            <LayerPanel layers={layers} onDownload={exportLayer} onRemove={removeLayer} />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel
               backend={backend}

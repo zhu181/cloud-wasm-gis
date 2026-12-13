@@ -28,6 +28,10 @@ _Avoid_: scratch dir, temp dir, sandbox
 One execution of a script in the worker, from start to settle or cancel — from the Run button, the Explorer, a Job resume, or an **Agent tool**; the transport does not change what a Run is.
 _Avoid_: job, task, session
 
+**Artifact**:
+A named byte product of a Run that can leave the page — a layer as rendered PNG, a layer's COG bytes, a layer's provenance STAC Item, or the STAC Items a search returned. It lives exactly as long as the thing it was made with, and nothing about it survives a reload.
+_Avoid_: file (that is what it becomes once downloaded), output, result (a Run's **result** is its terminal STAC Item)
+
 **Job**:
 An openEO batch computation on a cloud backend, with its own lifecycle (`createJob` → `startJob` → `monitorJob` → results), distinct from a Run.
 _Avoid_: run, task
