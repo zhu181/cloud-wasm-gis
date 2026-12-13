@@ -240,7 +240,15 @@ test.describe("artifacts", () => {
     expect(exported).toHaveLength(2);
     expect(exported[0]).toMatch(new RegExp(`^exported scl-${runId.slice(0, 8)}\\.tif, \\d`));
     expect(exported[1]).toMatch(new RegExp(`^exported scl-${runId.slice(0, 8)}-2\\.tif, \\d`));
-    expect(errors).toEqual([]);
+    // The fixture is an f32 COG; deck.gl cannot infer a render pipeline for
+    // non-unsigned samples, so it logs that limitation when it tries to draw the
+    // layers. The contract here is byte-verbatim export, which does not depend
+    // on the layer painting, so that one deck error is expected — everything
+    // else still fails the test.
+    const unexpected = errors.filter(
+      (error) => !/Inferring render pipeline for non-unsigned integers/.test(error),
+    );
+    expect(unexpected).toEqual([]);
   });
 
   test("Scenes exports the pinned ItemCollection, and a layer exports its Item", async ({
