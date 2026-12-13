@@ -180,6 +180,10 @@ interface MapApi {
   **`bbox` cannot place a COG**: it only lands in the provenance item, and the worker parses no header (that
   would pull the 6.8 MiB lib wasm to learn something nothing reads at this point).
   A PNG layer without `bbox` is `INVALID_INPUT`.
+- Buffers cross by transfer in both directions (worker-protocol §2), so `addLayer` **takes ownership of the
+  `ArrayBuffer` it is handed**: it is detached when the call resolves, the worker does not clone it, and drawing
+  the same bytes twice is `INVALID_INPUT` ("these bytes were already handed to addLayer; load them again") —
+  load the asset again for a second layer.
 
 **Status (M2 slice 3): both `addLayer` paths are implemented.** `src/worker/runner/map.ts` prunes values into a
 PNG (`renderPng`) or wraps bytes as a `cog` payload; `src/map/render.ts` lazily loads `@deck.gl/mapbox` +

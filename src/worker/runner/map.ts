@@ -12,6 +12,7 @@
 
 import type { LayerPayload } from "../protocol.ts";
 import type { BBox } from "../protocol.ts";
+import { CtxError } from "./errors.ts";
 
 /** NDVI ramp (docs/design/frontend-gis-prototype.md): brown → tan → yellow →
  *  green, matching the conventional vegetation index colours. */
@@ -211,6 +212,16 @@ function adler32(data: Uint8Array): number {
  *  what keeps a COG layer from pulling the 6.8 MB lib wasm just to look at a
  *  header. */
 export function cogLayerPayload(bytes: ArrayBuffer): LayerPayload {
+  // addLayer takes ownership: the bytes are transferred to the page, which
+  // detaches the script's buffer (docs/ctx-api.md §3b, worker-protocol §2).
+  // Refuse before posting, so a reused buffer names its cause instead of
+  // reaching a decoder as an empty file.
+  if (bytes.byteLength === 0) {
+    throw new CtxError("these bytes were already handed to addLayer; load them again", {
+      code: "INVALID_INPUT",
+      hint: "addLayer consumes the ArrayBuffer it is given (docs/ctx-api.md §3b); re-read the asset to draw it again",
+    });
+  }
   return { kind: "cog", bytes };
 }
 
