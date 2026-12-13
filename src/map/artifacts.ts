@@ -11,6 +11,25 @@ import type { StacItem } from "../worker/protocol.ts";
 
 export type ArtifactKind = "png" | "cog" | "stac-item" | "stac-items";
 
+/** The one place a kind's filename, MIME type and label are defined. */
+export interface ArtifactKindMeta {
+  /** Filename extension, without the dot. */
+  extension: "png" | "tif" | "json";
+  mime: string;
+  /** Human label for buttons and export sentences. */
+  label: string;
+}
+
+export const ARTIFACT_KIND_META: Record<ArtifactKind, ArtifactKindMeta> = {
+  png: { extension: "png", mime: "image/png", label: "PNG" },
+  cog: { extension: "tif", mime: "image/tiff", label: "COG" },
+  "stac-item": { extension: "json", mime: "application/geo+json", label: "STAC Item" },
+  "stac-items": { extension: "json", mime: "application/geo+json", label: "STAC ItemCollection" },
+};
+
+/** Every kind, in the order tools and panels list them. */
+export const ARTIFACT_KINDS = Object.keys(ARTIFACT_KIND_META) as ArtifactKind[];
+
 /** What an agent sees: enough to choose an artifact, not the bytes themselves. */
 export interface ArtifactDescriptor {
   /** The download filename without its extension. */
@@ -35,15 +54,8 @@ export interface ArtifactQuery {
   kind?: ArtifactKind;
 }
 
-const EXTENSIONS: Record<ArtifactKind, "png" | "tif" | "json"> = {
-  png: "png",
-  cog: "tif",
-  "stac-item": "json",
-  "stac-items": "json",
-};
-
 export function artifactExtension(kind: ArtifactKind): "png" | "tif" | "json" {
-  return EXTENSIONS[kind];
+  return ARTIFACT_KIND_META[kind].extension;
 }
 
 /** `<name>.<png|tif|json>` — the one filename rule for every export. */
@@ -138,8 +150,6 @@ interface AddInput {
 export class ArtifactRegistry {
   private readonly runs = new Map<string, Map<string, Artifact>>();
   private readonly byLayer = new Map<string, Artifact[]>();
-  /** Which artifact is the current search for a Run, so a new search replaces it. */
-  private readonly searchKeys = new Map<string, string>();
   /** The one search the Scenes panel currently shows. */
   private currentSearchRef: { runId: string; key: string } | null = null;
 
@@ -172,7 +182,7 @@ export class ArtifactRegistry {
         runId: layer.runId,
         baseName: layer.name,
         kind: layer.kind,
-        mime: layer.kind === "png" ? "image/png" : "image/tiff",
+        mime: ARTIFACT_KIND_META[layer.kind].mime,
         data: layer.bytes,
         layerId: layer.id,
       }),
@@ -183,7 +193,7 @@ export class ArtifactRegistry {
           runId: layer.runId,
           baseName: layer.name,
           kind: "stac-item",
-          mime: "application/geo+json",
+          mime: ARTIFACT_KIND_META["stac-item"].mime,
           data: encodeJson(layer.item),
           layerId: layer.id,
         }),
@@ -201,19 +211,22 @@ export class ArtifactRegistry {
       runId,
       baseName: "scenes",
       kind: "stac-items",
-      mime: "application/geo+json",
+      mime: ARTIFACT_KIND_META["stac-items"].mime,
       data: encodeText(itemCollectionJson(items, matched, next)),
     });
     const key = `${artifact.name}.${artifactExtension(artifact.kind)}`;
-    this.searchKeys.set(runId, key);
     this.currentSearchRef = { runId, key };
     return artifact;
   }
 
   /** The Scenes panel was cleared (a new AOI): its old export is no longer current. */
   clearSearch(): void {
-    for (const runId of [...this.searchKeys.keys()]) this.dropSearch(runId);
+    const current = this.currentSearchRef;
     this.currentSearchRef = null;
+    if (current === null) return;
+    const map = this.runs.get(current.runId);
+    map?.delete(current.key);
+    if (map?.size === 0) this.runs.delete(current.runId);
   }
 
   /** The ItemCollection the Scenes panel is showing, if any. */
@@ -242,7 +255,9 @@ export class ArtifactRegistry {
 
   latestRunId(): string | undefined {
     let latest: string | undefined;
-    for (const runId of this.runs.keys()) latest = runId;
+    // A Run whose artifacts were all removed is not the "latest" anything: the
+    // omitted-runId contract is "the most recent Run that registered an artifact".
+    for (const [runId, map] of this.runs) if (map.size > 0) latest = runId;
     return latest;
   }
 
@@ -264,13 +279,6 @@ export class ArtifactRegistry {
       this.runs.set(runId, map);
     }
     return map;
-  }
-
-  private dropSearch(runId: string): void {
-    const key = this.searchKeys.get(runId);
-    if (key === undefined) return;
-    this.searchKeys.delete(runId);
-    this.runs.get(runId)?.delete(key);
   }
 }
 

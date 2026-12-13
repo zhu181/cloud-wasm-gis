@@ -16,7 +16,9 @@ import {
   type AgentBridge,
   type RunOutcome,
 } from "../src/agent/tools.ts";
-import type { Artifact } from "../src/map/artifacts.ts";
+import { ArtifactRegistry, type Artifact } from "../src/map/artifacts.ts";
+import type { PngLayer } from "../src/map/layers.ts";
+import type { StacItem } from "../src/worker/protocol.ts";
 
 function outcome(overrides: Partial<RunOutcome> = {}): RunOutcome {
   return {
@@ -33,18 +35,43 @@ function outcome(overrides: Partial<RunOutcome> = {}): RunOutcome {
 
 function bridge(
   answer: (script: string) => Promise<RunOutcome>,
-  artifacts: Artifact[] = [],
+  seed: (registry: ArtifactRegistry) => void = () => {},
 ): AgentBridge {
+  // The real registry, not a second matcher: a registry regression must fail here.
+  const registry = new ArtifactRegistry();
+  seed(registry);
   return {
     run: (script) => answer(script),
     cancel: () => {},
-    getArtifact: ({ runId, name, kind }) =>
-      artifacts.find(
-        (artifact) =>
-          artifact.name === name &&
-          (kind === undefined || artifact.kind === kind) &&
-          (runId === undefined || artifact.runId === runId),
-      ),
+    getArtifact: ({ runId, name, kind }) => registry.get(runId, name, kind),
+  };
+}
+
+function stacItem(id = "local://run/ndvi"): StacItem {
+  return {
+    type: "Feature",
+    id,
+    collection: "local",
+    bbox: [-1, -1, 1, 1],
+    geometry: { type: "Polygon", coordinates: [] },
+    properties: { datetime: "2026-01-01T00:00:00Z", processed_by: "local" },
+    assets: { data: { href: "local://run/ndvi.png" } },
+  } as StacItem;
+}
+
+function pngLayer(overrides: Partial<PngLayer> = {}): PngLayer {
+  return {
+    kind: "png",
+    requestId: "req-1",
+    id: "layer-1",
+    name: "NDVI",
+    provenance: "local",
+    opacity: 1,
+    runId: "run-1",
+    url: "blob:png",
+    bbox: [-1, -1, 1, 1],
+    bytes: new Uint8Array([1, 2, 3, 4]).buffer,
+    ...overrides,
   };
 }
 
@@ -184,17 +211,20 @@ describe("run_script", () => {
 
 describe("get_artifact", () => {
   test("returns the artifact as base64, with its name, mime and byte count", async () => {
-    const png = artifact({ name: "ndvi-a1b2c3d4" });
-    const tools = createAgentTools(bridge(async () => outcome(), [png]));
+    const tools = createAgentTools(
+      bridge(async () => outcome(), (registry) => {
+        registry.addLayer(pngLayer());
+      }),
+    );
     const get = tools[2];
-    const result = (await get.execute({ name: "ndvi-a1b2c3d4" }, options)) as {
+    const result = (await get.execute({ name: "ndvi-run-1" }, options)) as {
       name: string;
       mime: string;
       bytes: number;
       base64: string;
     };
     expect(result).toEqual({
-      name: "ndvi-a1b2c3d4",
+      name: "ndvi-run-1",
       mime: "image/png",
       bytes: 4,
       base64: "AQIDBA==",
@@ -204,59 +234,72 @@ describe("get_artifact", () => {
 
   test("the 4 MiB cap is a seam a test can lower", async () => {
     expect(MAX_ARTIFACT_BYTES).toBe(4 * 1024 * 1024);
-    const over = artifact({ bytes: 10, data: new Uint8Array(10).buffer });
     const tools = createAgentTools(
-      bridge(async () => outcome(), [over]),
-      {
-        maxArtifactBytes: 4,
-      },
+      bridge(async () => outcome(), (registry) => {
+        registry.addLayer(pngLayer({ bytes: new Uint8Array(10).buffer }));
+      }),
+      { maxArtifactBytes: 4 },
     );
-    const result = (await tools[2].execute({ name: over.name }, options)) as { error?: string };
+    const result = (await tools[2].execute({ name: "ndvi-run-1" }, options)) as {
+      status?: string;
+      error?: string;
+    };
+    expect(result.status).toBe("error");
     expect(result.error).toContain("10 bytes");
     expect(result.error).toContain("page download");
   });
 
   test("an unknown name or run is an error, never a throw", async () => {
-    const tools = createAgentTools(bridge(async () => outcome(), [artifact()]));
-    const missing = (await tools[2].execute({ name: "nope" }, options)) as { error?: string };
+    const tools = createAgentTools(
+      bridge(async () => outcome(), (registry) => {
+        registry.addLayer(pngLayer());
+      }),
+    );
+    const missing = (await tools[2].execute({ name: "nope" }, options)) as {
+      status?: string;
+      error?: string;
+    };
     const wrongRun = (await tools[2].execute(
-      { runId: "run-2", name: "ndvi-a1b2c3d4" },
+      { runId: "run-2", name: "ndvi-run-1" },
       options,
-    )) as { error?: string };
+    )) as { status?: string; error?: string };
+    expect(missing.status).toBe("error");
+    expect(wrongRun.status).toBe("error");
     expect(missing.error).toContain("nope");
     expect(wrongRun.error).toContain("run-2");
   });
 
   test("kind disambiguates a raster from its provenance Item", async () => {
-    const png = artifact({ name: "ndvi-a1b2c3d4" });
-    const json = artifact({
-      name: "ndvi-a1b2c3d4",
-      kind: "stac-item",
-      mime: "application/geo+json",
-      data: new TextEncoder().encode("{}").buffer,
-      bytes: 2,
-    });
-    const tools = createAgentTools(bridge(async () => outcome(), [png, json]));
+    const tools = createAgentTools(
+      bridge(async () => outcome(), (registry) => {
+        registry.addLayer(pngLayer({ item: stacItem() }));
+      }),
+    );
     const result = (await tools[2].execute(
-      { name: "ndvi-a1b2c3d4", kind: "stac-item" },
+      { name: "ndvi-run-1", kind: "stac-item" },
       options,
     )) as { mime?: string; base64?: string };
     expect(result.mime).toBe("application/geo+json");
-    expect(Buffer.from(result.base64 ?? "", "base64").toString()).toBe("{}");
+    expect(Buffer.from(result.base64 ?? "", "base64").toString()).toContain('"type": "Feature"');
   });
 
-  test("an omitted runId is handed to the bridge for latest-Run resolution", async () => {
-    let seen: string | undefined | null = null;
-    const tools = createAgentTools({
-      run: async () => outcome(),
-      cancel: () => {},
-      getArtifact: ({ runId }) => {
-        seen = runId;
-        return artifact();
-      },
-    });
-    await tools[2].execute({ name: "ndvi-a1b2c3d4" }, options);
-    expect(seen).toBeUndefined();
+  test("an omitted runId resolves to the most recent Run with artifacts", async () => {
+    const tools = createAgentTools(
+      bridge(async () => outcome(), (registry) => {
+        registry.addLayer(pngLayer({ runId: "aaaaaaaa-1", name: "OLD" }));
+        registry.addLayer(pngLayer({ runId: "bbbbbbbb-2", name: "NEW", id: "layer-2" }));
+      }),
+    );
+    const latest = (await tools[2].execute({ name: "new-bbbbbbbb" }, options)) as {
+      name?: string;
+    };
+    const old = (await tools[2].execute({ name: "old-aaaaaaaa" }, options)) as {
+      status?: string;
+      error?: string;
+    };
+    expect(latest.name).toBe("new-bbbbbbbb");
+    expect(old.status).toBe("error");
+    expect(old.error).toContain("most recent run with artifacts");
   });
 });
 
@@ -301,6 +344,7 @@ describe("registerAgentTools", () => {
 
     const unregister = await registerAgentTools(
       bridge(async () => outcome()),
+      {},
       doc,
     );
     expect(registered.map(({ name }) => name)).toEqual([
@@ -317,6 +361,7 @@ describe("registerAgentTools", () => {
   test("resolves to a no-op when the platform has no tool surface", async () => {
     const unregister = await registerAgentTools(
       bridge(async () => outcome()),
+      {},
       {},
     );
     expect(typeof unregister).toBe("function");

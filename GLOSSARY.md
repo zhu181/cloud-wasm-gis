@@ -29,7 +29,7 @@ One execution of a script in the worker, from start to settle or cancel — from
 _Avoid_: job, task, session
 
 **Artifact**:
-A named byte product of a Run that can leave the page — a layer as rendered PNG, a layer's COG bytes, or the STAC Items a search returned. It lives exactly as long as the thing it was made with, and nothing about it survives a reload.
+A named byte product of a Run that can leave the page — a layer as rendered PNG, a layer's COG bytes, a layer's provenance STAC Item, or the STAC Items a search returned. It lives exactly as long as the thing it was made with, and nothing about it survives a reload.
 _Avoid_: file (that is what it becomes once downloaded), output, result (a Run's **result** is its terminal STAC Item)
 
 **Job**:

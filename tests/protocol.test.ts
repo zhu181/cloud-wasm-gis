@@ -225,6 +225,66 @@ try {
     );
     expect(posted.filter((p) => p.msg.type === "layer")).toHaveLength(1);
   });
+
+  it("normalises buffers and views in log data, so none is detached", async () => {
+    const { posted, bus } = recordingBus();
+    bus.handle({
+      type: "run",
+      runId: "r-log-data",
+      code: `
+const values = new Float64Array([1.5, 2.5]);
+const buffer = new Uint8Array([3, 4]).buffer;
+ctx.log.info("typed", { values });
+ctx.log.info("buffer", { buffer });
+ctx.log.info("after " + values.length + "/" + buffer.byteLength);
+`,
+    });
+    await vi.waitFor(() =>
+      expect(posted.some((p) => p.msg.type === "result" && p.msg.runId === "r-log-data")).toBe(true),
+    );
+
+    const logs = posted.filter((p) => p.msg.type === "log" && p.msg.runId === "r-log-data");
+    const data = (message: string): unknown => {
+      const entry = logs.find((p) => p.msg.type === "log" && p.msg.message === message);
+      if (entry === undefined || entry.msg.type !== "log") throw new Error(`no log "${message}"`);
+      return entry.msg.data;
+    };
+    expect(data("typed")).toEqual({ values: [1.5, 2.5] });
+    expect(data("buffer")).toEqual({ buffer: [3, 4] });
+    expect(logs.some((p) => p.msg.type === "log" && p.msg.message === "after 2/2")).toBe(true);
+    expect(posted.every((p) => p.msg.type !== "log" || p.transfer === undefined)).toBe(true);
+  });
+
+  it("a view inside a layer message still throws through the post path", async () => {
+    const { posted, bus } = recordingBus();
+    // A public addLayer cannot put a view in LayerPayload itself (map.ts renders
+    // PNG values and requires whole buffers), so the view rides in the message's
+    // provenance Item — the same collectBuffers walk the post performs.
+    bus.handle({
+      type: "run",
+      runId: "r-view",
+      code: `
+await ctx.map.addLayer("NDVI", new ArrayBuffer(8), {
+  bbox: [0, 0, 1, 1],
+  item: {
+    type: "Feature", id: "local://view", collection: "local",
+    bbox: [0, 0, 1, 1], geometry: null,
+    properties: { datetime: "2026-01-01T00:00:00Z", processed_by: "local", values: new Float64Array([1, 2]) },
+    assets: {},
+  },
+});
+`,
+    });
+    await vi.waitFor(() =>
+      expect(posted.some((p) => p.msg.type === "error" && p.msg.runId === "r-view")).toBe(true),
+    );
+    const error = posted.find((p) => p.msg.type === "error" && p.msg.runId === "r-view");
+    if (error === undefined || error.msg.type !== "error") throw new Error("no error posted");
+    expect(error.msg.error.message).toMatch(
+      /typed-array view \(Float64Array\) at the protocol boundary/,
+    );
+    expect(posted.filter((p) => p.msg.type === "layer")).toHaveLength(0);
+  });
 });
 
 describe("worker bus (serial runs, cancel, terminal messages)", () => {

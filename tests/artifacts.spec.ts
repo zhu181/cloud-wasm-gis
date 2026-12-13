@@ -99,6 +99,51 @@ async function railExportLines(page: Page): Promise<string[]> {
   return text.split("\n").filter((line) => line.startsWith("exported "));
 }
 
+interface CapturedLayer {
+  runId: string;
+  name: string;
+  byteLength: number;
+  bbox: [number, number, number, number];
+  base64: string;
+}
+
+/**
+ * Records the worker's own `layer` post on the main thread, before the app's
+ * listener sees it. This is the independent copy the PNG equality test needs:
+ * the page download and `get_artifact` both start from the same registry buffer.
+ */
+async function captureLayerPosts(page: Page): Promise<void> {
+  await page.addInitScript(`
+    (() => {
+      globalThis.__layerPosts = [];
+      const add = Worker.prototype.addEventListener;
+      Worker.prototype.addEventListener = function (type, listener, options) {
+        if (type !== "message") return add.call(this, type, listener, options);
+        const wrapped = (event) => {
+          const data = event.data;
+          if (data && data.type === "layer" && data.payload && data.payload.kind === "png") {
+            const bytes = new Uint8Array(data.payload.png);
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) {
+              binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            }
+            globalThis.__layerPosts.push({
+              runId: data.runId,
+              name: data.name,
+              byteLength: bytes.byteLength,
+              bbox: data.payload.bbox,
+              base64: btoa(binary),
+            });
+          }
+          if (typeof listener === "function") listener.call(this, event);
+          else listener.handleEvent(event);
+        };
+        return add.call(this, type, wrapped, options);
+      };
+    })();
+  `);
+}
+
 const PNG_SCRIPT =
   'await ctx.map.addLayer("  NDVI / 2024 (final)! ", ' +
   "{ values: new Float64Array([0, 0.25, 0.5, 0.75]), width: 2, height: 2 }, " +
@@ -108,6 +153,7 @@ test.describe("artifacts", () => {
   test("a PNG downloads the worker's encoded bytes, not a re-render", async ({ page }) => {
     test.setTimeout(180_000);
     const errors = collectErrors(page);
+    await captureLayerPosts(page);
     await openPage(page);
 
     const run = await callTool(page, "run_script", { script: PNG_SCRIPT });
@@ -134,10 +180,24 @@ test.describe("artifacts", () => {
     ]);
     expect(download.suggestedFilename()).toBe(`${name}.png`);
     const saved = await downloadBytes(download);
+    const captured = await page.evaluate(
+      () =>
+        (globalThis as unknown as { __layerPosts: CapturedLayer[] }).__layerPosts,
+    );
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.name).toBe("  NDVI / 2024 (final)! ");
+    expect(captured[0]?.runId).toBe(runId);
+    const posted = Buffer.from(captured[0]?.base64 ?? "", "base64");
+    // Three independent copies must agree: the worker's post, the registry,
+    // and the bytes the browser downloaded.
+    expect(posted.byteLength).toBe(captured[0]?.byteLength);
+    expect(posted.equals(retained)).toBe(true);
+    expect(posted.equals(saved)).toBe(true);
     expect(saved.equals(retained)).toBe(true);
-    // The IHDR chunk: a 2x2 image, so the retained bytes really are the layer.
-    expect(saved.readUInt32BE(16)).toBe(2);
-    expect(saved.readUInt32BE(20)).toBe(2);
+    // The IHDR chunk of the worker's payload: a 2x2 image.
+    expect(posted.readUInt32BE(16)).toBe(2);
+    expect(posted.readUInt32BE(20)).toBe(2);
+    expect(captured[0]?.bbox).toEqual([-1, -1, 1, 1]);
 
     const exported = await railExportLines(page);
     expect(exported).toHaveLength(1);

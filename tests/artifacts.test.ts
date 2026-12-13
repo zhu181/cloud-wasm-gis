@@ -190,11 +190,15 @@ describe("ArtifactRegistry", () => {
     expect(registry.get(RUN, "scl-a1b2c3d4")?.kind).toBe("cog");
   });
 
-  test("clearing the current search also drops its artifact", () => {
+  test("clearing the current search drops its artifact and the empty Run", () => {
     const registry = new ArtifactRegistry();
-    registry.setSearch(RUN, [item()], 1);
+    registry.addLayer(pngLayer({ runId: "aaaaaaaa-1" }));
+    registry.setSearch("bbbbbbbb-2", [item()], 1);
     registry.clearSearch();
-    expect(registry.get(RUN, "scenes-a1b2c3d4")).toBeUndefined();
+    expect(registry.get("bbbbbbbb-2", "scenes-bbbbbbbb")).toBeUndefined();
+    // The cleared Run registered no other artifact, so it is not "the latest".
+    expect(registry.latestRunId()).toBe("aaaaaaaa-1");
+    expect(registry.get(undefined, "ndvi-aaaaaaaa")?.kind).toBe("png");
   });
 
   test("a search in a later Run replaces the previous Run's search artifact", () => {
