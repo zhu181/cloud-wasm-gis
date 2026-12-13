@@ -1,4 +1,4 @@
-// The two agent tools (docs/design/ai-integration.md §2; ADR-0017).
+// The three agent tools (docs/design/ai-integration.md §2; ADR-0017).
 //
 // A tool call puts a script in the same worker the Run button uses — there is
 // no second runtime and no second API. The text of the API reference is the
@@ -9,6 +9,15 @@
 // with the message.
 
 import ctxApiText from "../../docs/ctx-api.md?raw";
+import {
+  ARTIFACT_KINDS,
+  formatBytes,
+  toBase64,
+  type Artifact,
+  type ArtifactDescriptor,
+  type ArtifactKind,
+  type ArtifactQuery,
+} from "../map/artifacts.ts";
 
 export type RunStatus = "ok" | "error" | "cancelled";
 
@@ -20,6 +29,8 @@ export interface RunOutcome {
   layerIds: string[];
   stacItems: number;
   elapsedMs: number;
+  /** What this Run left behind (issue #36): descriptors only, never bytes. */
+  artifacts: ArtifactDescriptor[];
   error?: string;
 }
 
@@ -27,12 +38,16 @@ export interface RunOutcome {
 export interface AgentBridge {
   run(script: string, onLog: (line: string) => void, signal: AbortSignal): Promise<RunOutcome>;
   cancel(): void;
+  /** `runId` omitted means the most recent Run with artifacts (ADR-0019 §5). */
+  getArtifact(query: ArtifactQuery): Artifact | undefined;
 }
 
 // Output caps (design §5): a runaway script must not become a 2 MB tool result.
 export const MAX_LOGS = 40;
 export const MAX_LAYER_IDS = 20;
 export const MAX_SCRIPT_CHARS = 200_000;
+/** Above this, a tool result would be a payload, not an answer: use the page. */
+export const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
 
 export const CTX_SECTIONS = ["stac", "raster", "map", "run", "plugin", "openeo"] as const;
 export type CtxSection = (typeof CTX_SECTIONS)[number];
@@ -55,12 +70,15 @@ export function sliceCtxApi(section?: string): string {
 }
 
 const RUN_SCRIPT_DESCRIPTION =
-  "Run a JavaScript script against the browser's GIS runtime. `ctx` is the only global (see get_ctx_api). Returns logs, the STAC items produced, and the ids of layers added to the map. Typical script: `const items = await ctx.stac.search({...}); const r = await ctx.run('ndvi', {input: items[0]}); await ctx.map.addLayer(r, {name: 'NDVI'});`";
+  "Run a JavaScript script against the browser's GIS runtime. `ctx` is the only global (see get_ctx_api). Returns logs, the STAC items produced, the ids of layers added to the map, and descriptors of downloadable artifacts. Typical script: `const items = await ctx.stac.search({...}); const r = await ctx.run('ndvi', {input: items[0]}); await ctx.map.addLayer(r, {name: 'NDVI'});`";
 
 const GET_CTX_API_DESCRIPTION =
   "Return the reference for `ctx` (stac, raster, map, run, plugin, openeo). Pass `section` to get one part — `raster` covers window/load/open/readBand/stats/writeCOG.";
 
-/** The failure shape both tools use — never a throw (design §3.3). */
+const GET_ARTIFACT_DESCRIPTION =
+  "Return one artifact's bytes as base64, by `name` from a run_script result. A layer's raster and its provenance Item can share a `name`; pass `kind` to pick one. Omit `runId` for the most recent Run that registered at least one artifact. Results are capped at 4 MiB; larger artifacts must be downloaded from the page.";
+
+/** The failure shape the run tools use — never a throw (design §3.3). */
 function failed(message: string): RunOutcome {
   return {
     runId: "",
@@ -69,6 +87,7 @@ function failed(message: string): RunOutcome {
     layerIds: [],
     stacItems: 0,
     elapsedMs: 0,
+    artifacts: [],
     error: message,
   };
 }
@@ -81,8 +100,22 @@ function capped(outcome: RunOutcome): RunOutcome {
   };
 }
 
-/** Builds the two tool definitions over one bridge. No React, no DOM. */
-export function createAgentTools(bridge: AgentBridge): WebMCP.ModelContextTool[] {
+/** A tool failure is `status: "error"` — the same shape run_script returns. */
+function toolError(message: string): { status: "error"; error: string } {
+  return { status: "error", error: message };
+}
+
+export interface AgentToolOptions {
+  /** Test seam for the 4 MiB cap; production always uses MAX_ARTIFACT_BYTES. */
+  maxArtifactBytes?: number;
+}
+
+/** Builds the three tool definitions over one bridge. No React, no DOM. */
+export function createAgentTools(
+  bridge: AgentBridge,
+  options: AgentToolOptions = {},
+): WebMCP.ModelContextTool[] {
+  const maxArtifactBytes = options.maxArtifactBytes ?? MAX_ARTIFACT_BYTES;
   return [
     {
       name: "run_script",
@@ -130,6 +163,60 @@ export function createAgentTools(bridge: AgentBridge): WebMCP.ModelContextTool[]
           return { text: sliceCtxApi() };
         }
         return { text: sliceCtxApi(section) };
+      },
+    },
+    {
+      name: "get_artifact",
+      title: "Read an artifact",
+      description: GET_ARTIFACT_DESCRIPTION,
+      inputSchema: {
+        type: "object",
+        properties: {
+          runId: { type: "string" },
+          name: { type: "string", minLength: 1 },
+          kind: { enum: [...ARTIFACT_KINDS] },
+        },
+        required: ["name"],
+      },
+      annotations: { readOnlyHint: true, untrustedContentHint: true },
+      execute(input: unknown) {
+        const { runId, name, kind } = (input ?? {}) as {
+          runId?: unknown;
+          name?: unknown;
+          kind?: unknown;
+        };
+        if (typeof name !== "string" || name.trim() === "") {
+          return toolError("get_artifact needs a non-empty `name` string");
+        }
+        if (runId !== undefined && typeof runId !== "string") {
+          return toolError("get_artifact's `runId` must be a string when provided");
+        }
+        if (
+          kind !== undefined &&
+          (typeof kind !== "string" || !(ARTIFACT_KINDS as readonly string[]).includes(kind))
+        ) {
+          return toolError("get_artifact's `kind` must be png, cog, stac-item or stac-items");
+        }
+        const artifact = bridge.getArtifact({
+          runId,
+          name,
+          ...(kind === undefined ? {} : { kind: kind as ArtifactKind }),
+        });
+        if (artifact === undefined) {
+          const where = runId === undefined ? "the most recent run with artifacts" : `run ${runId}`;
+          return toolError(`no artifact named "${name}" in ${where}`);
+        }
+        if (artifact.data.byteLength > maxArtifactBytes) {
+          return toolError(
+            `artifact "${artifact.name}" is ${artifact.data.byteLength} bytes (${formatBytes(artifact.data.byteLength)}); get_artifact returns at most ${formatBytes(maxArtifactBytes)}. Use the page download instead.`,
+          );
+        }
+        return {
+          name: artifact.name,
+          mime: artifact.mime,
+          bytes: artifact.data.byteLength,
+          base64: toBase64(artifact.data),
+        };
       },
     },
   ];

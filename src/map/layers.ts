@@ -3,7 +3,7 @@
 // is the app's source of truth for what is on the map (worker-protocol §3:
 // the layer registry lives main-side).
 
-import type { BBox } from "../worker/protocol.ts";
+import type { BBox, StacItem } from "../worker/protocol.ts";
 
 export type LayerProvenance = "stac" | "local" | "plugin" | "openeo";
 
@@ -16,6 +16,8 @@ interface MapLayerBase {
   provenance: LayerProvenance;
   opacity: number;
   runId: string;
+  /** The provenance Item the layer arrived with (ADR-0005); retained for export. */
+  item?: StacItem;
 }
 
 /** A worker-rendered PNG, placed by its bbox (MapLibre image source). */
@@ -23,6 +25,8 @@ export interface PngLayer extends MapLayerBase {
   kind: "png";
   url: string;
   bbox: BBox;
+  /** The exact bytes the worker encoded — kept so the download is not a re-render. */
+  bytes: ArrayBuffer;
 }
 
 /** A COG the script produced or read, drawn by deck.gl on the GPU. It carries

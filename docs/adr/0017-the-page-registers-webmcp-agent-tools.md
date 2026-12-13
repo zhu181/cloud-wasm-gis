@@ -2,6 +2,9 @@
 
 Status: **Accepted.** (2026-12-11)
 
+Amended by ADR-0019 (2026-12-13): the fixed list is now **three** tools — `run_script`, `get_ctx_api` and
+`get_artifact`. The reasoning below is unchanged; only the count and that one addition moved.
+
 An agent — ChatGPT Desktop today, a CLI MCP client through a local relay tomorrow — should be able to drive this
 app. The question was never *whether* agents get access; it was **what they get access to**. Three shapes were on
 the table:
@@ -29,12 +32,15 @@ that produces typed calls instead of a script deletes the only thing worth looki
 
 ## Decision
 
-1. **The page registers exactly two agent tools**, in `src/agent/tools.ts`, mounted once from `src/main.tsx`:
+1. **The page registers exactly three agent tools**, in `src/agent/tools.ts`, mounted once from `src/main.tsx`:
    - `run_script({ script, filename? })` — posts the source to the existing worker, awaits the result, returns
-     `{ runId, status, logs, layerIds, stacItems, elapsedMs, error? }`. It is the same call the Run button makes;
-     it is not a second execution path.
+     `{ runId, status, logs, layerIds, stacItems, elapsedMs, artifacts, error? }`. It is the same call the Run button
+     makes; it is not a second execution path.
    - `get_ctx_api({ section? })` — returns `docs/ctx-api.md` (imported as `?raw`), optionally sliced at a `##`
      heading. The API reference therefore has exactly one source and cannot drift.
+   - `get_artifact({ runId?, name, kind? })` — returns one artifact's bytes as base64, capped at 4 MiB (issue #36,
+     ADR-0019). `kind` disambiguates a layer's raster from its same-named provenance Item. Larger artifacts are
+     downloaded from the page, because a tool result is an answer, not a payload.
    No per-member `ctx` tools (`stac_search`, `raster_stats`, …). `ctx` is already a documented object; wrapping each
    member in a JSON schema would re-describe `docs/ctx-api.md` in a worse language, grow with every `ctx` change, and
    move the artifact from the script to the call sequence. If a typed subset is ever wanted, it is additive.
@@ -67,7 +73,8 @@ that produces typed calls instead of a script deletes the only thing worth looki
 ## Consequences
 
 - The spec is a **W3C Community Group Draft of 10 December 2026** — not standards-track, and it already moved once
-  (`navigator.modelContext` → `document.modelContext` in May 2026). Containment is the commitment: two tools, one
+  (`navigator.modelContext` → `document.modelContext` in May 2026). Containment is the commitment: a fixed tool
+  list, one
   module, `webmcp-types` for the declarations, and everything else behind `"modelContext" in document`. A spec
   change should cost an afternoon, never a rewrite.
 - **Registration has no `unregisterTool`** — unregistering is `AbortSignal`-only. Because registrations live for the
@@ -76,7 +83,8 @@ that produces typed calls instead of a script deletes the only thing worth looki
   **Agent tool** for the registered JS functions; unqualified "tool" always means the kernel's.
 - **`untrustedContentHint: true` on `run_script` results.** A script is model-authored; its logs and errors are
   therefore untrusted content flowing back into the agent. The annotation is not decoration — it is the prompt
-  injection boundary. `get_ctx_api` is `readOnlyHint: true`.
+  injection boundary. `get_ctx_api` is `readOnlyHint: true`; `get_artifact` is `readOnlyHint: true` with the same
+  `untrustedContentHint`, because a downloaded Item and its properties are untrusted content too.
 - **Support matrix is stated, not implied**: ChatGPT Desktop — yes ("site tools"); Chrome — Origin Trial 149 and
   `about:flags#enable-webmcp-testing` for local development; Edge — Origin Trial 150; Opera AI, Brave 1.102.2 —
   yes; Firefox and Safari — positions filed, nothing shipped. A student on Chrome stable sees none of this, which is
@@ -85,4 +93,4 @@ that produces typed calls instead of a script deletes the only thing worth looki
   `*`, `--widget-origin` restricts host origins, and a public page opening a loopback socket may need the Local
   Network Access permission. Our README will say: run it locally, name the origin, do not expose the port.
 - If ChatGPT Desktop changes its mind about "site tools", the fallback is (2) — a knowledge pack plus
-  `validate_script` — and the two tools above are the exact API a validator would have to mirror.
+  `validate_script` — and the tools above are the exact API a validator would have to mirror.

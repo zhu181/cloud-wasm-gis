@@ -63,7 +63,7 @@ function payload(result: unknown): Record<string, unknown> {
   return JSON.parse(text) as Record<string, unknown>;
 }
 
-test("an MCP client calls run_script and get_ctx_api through the relay", async ({ page }) => {
+test("an MCP client calls all three tools through the relay", async ({ page }) => {
   test.setTimeout(180_000);
   const consoleErrors = collectErrors(page);
   await page.route("**/config.json", (route) => route.fulfill({ status: 404, body: "" }));
@@ -87,7 +87,7 @@ test("an MCP client calls run_script and get_ctx_api through the relay", async (
     await page.goto("/");
     await expect
       .poll(() => pageToolNames(page), { timeout: 30_000 })
-      .toEqual(["get_ctx_api", "run_script"]);
+      .toEqual(["get_artifact", "get_ctx_api", "run_script"]);
 
     // The page answers the relay only once the embed is in it. The script tag is
     // built by hand because `addScriptTag` takes no attributes, and the relay port
@@ -115,7 +115,7 @@ test("an MCP client calls run_script and get_ctx_api through the relay", async (
       .poll(async () => (await client.listTools()).tools.map((tool) => tool.name), {
         timeout: 60_000,
       })
-      .toEqual(expect.arrayContaining(["run_script", "get_ctx_api"]));
+      .toEqual(expect.arrayContaining(["run_script", "get_ctx_api", "get_artifact"]));
 
     // 2. get_ctx_api round-trips the checked-in reference.
     const api = payload(
@@ -167,6 +167,22 @@ test("an MCP client calls run_script and get_ctx_api through the relay", async (
     );
     expect(chain.status, `run_script: ${JSON.stringify(chain.logs)}`).toBe("ok");
     expect(chain.layerIds).toHaveLength(1);
+
+    // 5. The layer is an artifact an MCP client can read back, bytes and all.
+    const artifacts = chain.artifacts as
+      | { name: string; kind: string; mime: string; bytes: number }[]
+      | undefined;
+    const png = artifacts?.find((artifact) => artifact.kind === "png");
+    expect(png, `artifacts: ${JSON.stringify(artifacts)}`).toBeDefined();
+    const fetched = payload(
+      await client.callTool({
+        name: "get_artifact",
+        arguments: { runId: chain.runId, name: png?.name },
+      }),
+    );
+    expect(fetched.mime).toBe("image/png");
+    expect(fetched.bytes).toBe(png?.bytes);
+    expect(String(fetched.base64)).toMatch(/^iVBORw0KGgo/);
 
     expect(consoleErrors).toEqual([]);
   } finally {

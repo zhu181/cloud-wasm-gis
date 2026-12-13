@@ -1,6 +1,7 @@
 // ctx.log — log fan-out + 10 Hz progress throttle (docs/ctx-api.md §9). The
-// log/progress wire messages come from docs/worker-protocol.md §2; `data`
-// must be structured-cloneable, so anything else is stringified before send.
+// log/progress wire messages come from docs/worker-protocol.md §2. `data` is
+// normalised to JSON-safe values first: buffers and views become plain number
+// arrays, because the post transfers (and detaches) every ArrayBuffer it finds.
 
 import type { LogApi } from "../../editor/ctx.d.ts";
 import type { FromWorker, RunId } from "../protocol.ts";
@@ -10,6 +11,36 @@ const PROGRESS_MIN_INTERVAL_MS = 100; // 10 Hz
 export interface LogRuntime {
   runId: RunId;
   post: (msg: FromWorker) => void;
+}
+
+/**
+ * Copies buffers and views into plain number arrays, recursively. Everything
+ * else that structuredClone accepts is left alone; cycles are preserved.
+ */
+function toJsonSafe(value: unknown, seen = new Map<object, unknown>()): unknown {
+  if (value instanceof ArrayBuffer) return Array.from(new Uint8Array(value));
+  if (value instanceof DataView) {
+    const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    return Array.from(bytes);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return Array.from(value as unknown as ArrayLike<number>);
+  }
+  if (typeof value !== "object" || value === null) return value;
+  const known = seen.get(value);
+  if (known !== undefined) return known;
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    seen.set(value, copy);
+    for (const item of value) copy.push(toJsonSafe(item, seen));
+    return copy;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const copy: Record<string, unknown> = {};
+  seen.set(value, copy);
+  for (const [key, item] of Object.entries(value)) copy[key] = toJsonSafe(item, seen);
+  return copy;
 }
 
 export function createLogApi(rt: LogRuntime): LogApi {
@@ -22,11 +53,12 @@ export function createLogApi(rt: LogRuntime): LogApi {
   ): void => {
     let payloadData: unknown;
     if (data !== undefined) {
+      const normalised = toJsonSafe(data);
       try {
-        structuredClone(data);
-        payloadData = data;
+        structuredClone(normalised);
+        payloadData = normalised;
       } catch {
-        payloadData = JSON.stringify(data, (_key, value: unknown) =>
+        payloadData = JSON.stringify(normalised, (_key, value: unknown) =>
           typeof value === "bigint" ? value.toString() : value,
         ); // not cloneable — stringify (protocol §2)
       }

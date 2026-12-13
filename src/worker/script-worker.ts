@@ -6,6 +6,7 @@
 // The bus is exported for unit tests; the real self-wiring happens only
 // when this module runs inside a dedicated worker.
 
+import { collectBuffers } from "./protocol.ts";
 import type { ErrorPayload, FromWorker, RunId, StacItem, ToWorker } from "./protocol.ts";
 import { assembleCtx } from "./runner/ctx.ts";
 import { installDoMParserShim } from "./runner/dom.ts";
@@ -15,6 +16,11 @@ import { compileScript } from "./runner/sandbox.ts";
 export interface WorkerBus {
   handle(msg: ToWorker): void;
 }
+
+/** The page-facing post, with the transfer list when the message has buffers.
+ *  Not every message carries one (`progress`, `log`, `result`, …), so the
+ *  second argument is optional by design. */
+export type WorkerPost = (msg: FromWorker, transfer?: Transferable[]) => void;
 
 export interface ActiveRun {
   runId: RunId;
@@ -60,7 +66,7 @@ function openEoResultItem(): StacItem {
   };
 }
 
-export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
+export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
   let active: ActiveRun | null = null;
   /** Plugins uploaded from the page, kept for this worker's lifetime
    *  (worker-protocol §2 `plugin`). */
@@ -69,6 +75,15 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
    *  never posted, logged or returned to a script. */
   let accessToken: string | null = null;
   let backendUrl: string | null = null;
+
+  /** The same walk the main thread uses (docs/worker-protocol.md §2): every
+   *  ArrayBuffer in an outgoing message is transferred, never cloned, and a
+   *  typed-array view at the boundary throws here exactly as it does there. */
+  const post = (msg: FromWorker): void => {
+    const buffers = collectBuffers(msg);
+    if (buffers.length > 0) postToPage(msg, buffers);
+    else postToPage(msg);
+  };
 
   const finish = (run: ActiveRun, msg: FromWorker): void => {
     if (active !== run) return; // defensive: terminal message already sent
@@ -196,10 +211,12 @@ const inWorker =
   typeof self !== "undefined" && typeof (globalThis as { window?: unknown }).window === "undefined";
 if (inWorker) {
   const scope = self as unknown as {
-    postMessage(msg: unknown): void;
+    postMessage(msg: unknown, transfer?: Transferable[]): void;
     onmessage: ((ev: { data: ToWorker }) => void) | null;
   };
-  const bus = createWorkerBus((msg) => scope.postMessage(msg));
+  const bus = createWorkerBus((msg, transfer) =>
+    transfer ? scope.postMessage(msg, transfer) : scope.postMessage(msg),
+  );
   scope.onmessage = (ev: { data: ToWorker }) => bus.handle(ev.data);
   scope.postMessage({ type: "ready", protocol: 1 });
 }

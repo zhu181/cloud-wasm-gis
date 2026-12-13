@@ -128,6 +128,167 @@ describe("collectBuffers (transferability)", () => {
   });
 });
 
+describe("worker→main transfer (worker-protocol.md §2)", () => {
+  interface Posted {
+    msg: FromWorker;
+    transfer?: Transferable[];
+  }
+
+  /** Drives the real worker bus; the stand-in for the worker scope's
+   *  postMessage records the call, transfers like the real boundary (which
+   *  detaches the sender's buffer), and acks layers so addLayer resolves. */
+  function recordingBus(): { posted: Posted[]; bus: ReturnType<typeof createWorkerBus> } {
+    const posted: Posted[] = [];
+    const bus = createWorkerBus((msg, transfer) => {
+      posted.push({ msg, transfer });
+      structuredClone(msg, { transfer: transfer ?? [] });
+      if (msg.type === "layer") {
+        bus.handle({
+          type: "layerAdded",
+          runId: msg.runId,
+          layerRequestId: msg.layerRequestId,
+          layerId: `lyr_${msg.layerRequestId}`,
+        });
+      }
+    });
+    return { posted, bus };
+  }
+
+  it("posts a cog layer's bytes in the transfer list", async () => {
+    const { posted, bus } = recordingBus();
+    bus.handle({
+      type: "run",
+      runId: "r-cog",
+      code: 'await ctx.map.addLayer("cog", new ArrayBuffer(8));',
+    });
+    await vi.waitFor(() =>
+      expect(posted.some((p) => p.msg.type === "result" && p.msg.runId === "r-cog")).toBe(true),
+    );
+
+    const layer = posted.find((p) => p.msg.type === "layer" && p.msg.runId === "r-cog")!;
+    const payload = (layer.msg as Extract<FromWorker, { type: "layer" }>).payload;
+    if (payload.kind !== "cog") throw new Error(`expected a cog payload, got ${payload.kind}`);
+    expect(layer.transfer).toBeDefined();
+    expect(layer.transfer).toHaveLength(1);
+    expect(layer.transfer![0]).toBe(payload.bytes);
+  });
+
+  it("posts a png layer's encoded bytes in the transfer list", async () => {
+    const { posted, bus } = recordingBus();
+    bus.handle({
+      type: "run",
+      runId: "r-png",
+      code:
+        'await ctx.map.addLayer("png", ' +
+        "{ values: new Float64Array([0, 1, 2, 3]), width: 2, height: 2 }, " +
+        "{ bbox: [0, 0, 1, 1] });",
+    });
+    await vi.waitFor(() =>
+      expect(posted.some((p) => p.msg.type === "result" && p.msg.runId === "r-png")).toBe(true),
+    );
+
+    const layer = posted.find((p) => p.msg.type === "layer" && p.msg.runId === "r-png")!;
+    const payload = (layer.msg as Extract<FromWorker, { type: "layer" }>).payload;
+    if (payload.kind !== "png") throw new Error(`expected a png payload, got ${payload.kind}`);
+    expect(layer.transfer).toBeDefined();
+    expect(layer.transfer).toHaveLength(1);
+    expect(layer.transfer![0]).toBe(payload.png);
+  });
+
+  it("consumes the script's buffer and refuses a second draw with a named error", async () => {
+    const { posted, bus } = recordingBus();
+    bus.handle({
+      type: "run",
+      runId: "r-reuse",
+      code: `
+const bytes = new ArrayBuffer(8);
+await ctx.map.addLayer("first", bytes);
+ctx.log.info("after " + bytes.byteLength);
+try {
+  await ctx.map.addLayer("second", bytes);
+  ctx.log.info("second drawn");
+} catch (e) {
+  ctx.log.info("second failed " + e.code + ": " + e.message);
+}
+`,
+    });
+    await vi.waitFor(() =>
+      expect(posted.some((p) => p.msg.type === "result" && p.msg.runId === "r-reuse")).toBe(true),
+    );
+
+    const lines = posted.flatMap((p) =>
+      p.msg.type === "log" && p.msg.runId === "r-reuse" ? [p.msg.message] : [],
+    );
+    expect(lines).toContain("after 0");
+    expect(lines).toContain(
+      "second failed INVALID_INPUT: these bytes were already handed to addLayer; load them again",
+    );
+    expect(posted.filter((p) => p.msg.type === "layer")).toHaveLength(1);
+  });
+
+  it("normalises buffers and views in log data, so none is detached", async () => {
+    const { posted, bus } = recordingBus();
+    bus.handle({
+      type: "run",
+      runId: "r-log-data",
+      code: `
+const values = new Float64Array([1.5, 2.5]);
+const buffer = new Uint8Array([3, 4]).buffer;
+ctx.log.info("typed", { values });
+ctx.log.info("buffer", { buffer });
+ctx.log.info("after " + values.length + "/" + buffer.byteLength);
+`,
+    });
+    await vi.waitFor(() =>
+      expect(posted.some((p) => p.msg.type === "result" && p.msg.runId === "r-log-data")).toBe(
+        true,
+      ),
+    );
+
+    const logs = posted.filter((p) => p.msg.type === "log" && p.msg.runId === "r-log-data");
+    const data = (message: string): unknown => {
+      const entry = logs.find((p) => p.msg.type === "log" && p.msg.message === message);
+      if (entry === undefined || entry.msg.type !== "log") throw new Error(`no log "${message}"`);
+      return entry.msg.data;
+    };
+    expect(data("typed")).toEqual({ values: [1.5, 2.5] });
+    expect(data("buffer")).toEqual({ buffer: [3, 4] });
+    expect(logs.some((p) => p.msg.type === "log" && p.msg.message === "after 2/2")).toBe(true);
+    expect(posted.every((p) => p.msg.type !== "log" || p.transfer === undefined)).toBe(true);
+  });
+
+  it("a view inside a layer message still throws through the post path", async () => {
+    const { posted, bus } = recordingBus();
+    // A public addLayer cannot put a view in LayerPayload itself (map.ts renders
+    // PNG values and requires whole buffers), so the view rides in the message's
+    // provenance Item — the same collectBuffers walk the post performs.
+    bus.handle({
+      type: "run",
+      runId: "r-view",
+      code: `
+await ctx.map.addLayer("NDVI", new ArrayBuffer(8), {
+  bbox: [0, 0, 1, 1],
+  item: {
+    type: "Feature", id: "local://view", collection: "local",
+    bbox: [0, 0, 1, 1], geometry: null,
+    properties: { datetime: "2026-01-01T00:00:00Z", processed_by: "local", values: new Float64Array([1, 2]) },
+    assets: {},
+  },
+});
+`,
+    });
+    await vi.waitFor(() =>
+      expect(posted.some((p) => p.msg.type === "error" && p.msg.runId === "r-view")).toBe(true),
+    );
+    const error = posted.find((p) => p.msg.type === "error" && p.msg.runId === "r-view");
+    if (error === undefined || error.msg.type !== "error") throw new Error("no error posted");
+    expect(error.msg.error.message).toMatch(
+      /typed-array view \(Float64Array\) at the protocol boundary/,
+    );
+    expect(posted.filter((p) => p.msg.type === "layer")).toHaveLength(0);
+  });
+});
+
 describe("worker bus (serial runs, cancel, terminal messages)", () => {
   it("rejects a second run while one is active", () => {
     const out: FromWorker[] = [];
