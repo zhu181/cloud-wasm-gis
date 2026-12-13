@@ -53,10 +53,10 @@ Jobs panel lists what this browser submitted, and **Load script** writes a resum
 `ctx.openeo.job(id)` and the same status → result → layer tail — without ever creating a second job.
 The token is still memory-only, so a resume needs a fresh paste; nothing polls in the background.
 
-**Agent tools (optional, no UI).** The page registers two [WebMCP](https://webmachinelearning.github.io/webmcp/)
-tools — `run_script` and `get_ctx_api` — so a browser agent can drive the same chain the Run button
-drives: a tool call is a Run in the same worker, one at a time, cancellable, and returns the logs,
-the STAC items and the layer ids it produced
+**Agent tools (optional, no UI).** The page registers three [WebMCP](https://webmachinelearning.github.io/webmcp/)
+tools — `run_script`, `get_ctx_api` and `get_artifact` — so a browser agent can drive the same chain
+the Run button drives: a tool call is a Run in the same worker, one at a time, cancellable, and
+returns the logs, the STAC items, the layer ids and the downloadable artifacts it produced
 ([ADR-0017](docs/adr/0017-the-page-registers-webmcp-agent-tools.md)). Nothing is added to the
 interface: no chat box, no prompt handling — that is the design's first exclusion. Native WebMCP
 wins; `@w3c/webmcp-polyfill` covers browsers without it, and neither exists on a plain-http LAN

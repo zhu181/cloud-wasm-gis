@@ -31,8 +31,9 @@ and discarded; a search's `Item`s sit in React state with no way out. So the rea
    asset hrefs survive untouched.
 5. **Agents get descriptors and one fetch tool.** A Run's outcome gains
    `artifacts: { name, kind, mime, bytes, layerId? }[]`, and a third agent tool
-   `get_artifact({ runId?, name })` returns base64 bytes below 4 MiB and an explicit error naming
-   the size above it. This amends ADR-0017's "exactly two tools".
+   `get_artifact({ runId?, name, kind? })` returns base64 bytes below 4 MiB and an explicit error naming
+   the size above it. `kind` disambiguates a layer's raster from its same-named provenance Item. This amends
+   ADR-0017's "exactly two tools".
 
 ## Why not a `ctx.export` API
 
@@ -59,5 +60,6 @@ page is already the durable side of every artifact it shows.
   payload is structured-cloned on arrival. Export works regardless, but #38 should land soon.
 - "Export raster bytes" means bytes a script already holds — a COG it drew, `load().data`. Turning a
   window into GeoTIFF needs `writeCOG`, which is documented but unimplemented (#37) and out of scope.
-- Multiple artifacts can share a name within a run (two layers named the same); the second gets a
-  `-2` suffix, mirroring the layer ids agents already receive.
+- Multiple artifacts can share a name within a run. Two layers named the same get `-2`, `-3` suffixes,
+  mirroring the layer ids agents already receive; a layer's raster and its provenance Item keep the same
+  `name` because their filenames differ by extension, and `get_artifact`'s `kind` picks one.

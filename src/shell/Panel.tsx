@@ -13,6 +13,8 @@ export interface PanelProps {
   testId?: string;
   /** Extra class for panels that live outside the column (the run rail). */
   className?: string;
+  /** Controls that belong on the summary row (Scenes' download, issue #36). */
+  actions?: ReactNode;
   children: ReactNode;
 }
 
@@ -22,6 +24,7 @@ export function Panel({
   defaultOpen = true,
   testId,
   className,
+  actions,
   children,
 }: PanelProps) {
   const [open, setOpen] = useState(defaultOpen);
@@ -42,6 +45,7 @@ export function Panel({
             {count}
           </span>
         ) : null}
+        {actions}
         <span className="sr-only">{open ? `Collapse ${heading}` : `Expand ${heading}`}</span>
       </summary>
       <div className="panel-body">{children}</div>
