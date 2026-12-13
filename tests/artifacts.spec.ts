@@ -181,8 +181,7 @@ test.describe("artifacts", () => {
     expect(download.suggestedFilename()).toBe(`${name}.png`);
     const saved = await downloadBytes(download);
     const captured = await page.evaluate(
-      () =>
-        (globalThis as unknown as { __layerPosts: CapturedLayer[] }).__layerPosts,
+      () => (globalThis as unknown as { __layerPosts: CapturedLayer[] }).__layerPosts,
     );
     expect(captured).toHaveLength(1);
     expect(captured[0]?.name).toBe("  NDVI / 2024 (final)! ");

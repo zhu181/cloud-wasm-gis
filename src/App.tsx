@@ -273,8 +273,8 @@ export default function App() {
         return artifactsRef.current.get(query.runId, query.name, query.kind);
       },
     };
-    void registerAgentTools(bridge, { maxArtifactBytes: readArtifactCap() }).catch((error: unknown) =>
-      console.warn("agent tools not registered:", error),
+    void registerAgentTools(bridge, { maxArtifactBytes: readArtifactCap() }).catch(
+      (error: unknown) => console.warn("agent tools not registered:", error),
     );
     // runScript only reads refs and stable setters, like handleMessage above.
     // eslint-disable-next-line react-hooks/exhaustive-deps

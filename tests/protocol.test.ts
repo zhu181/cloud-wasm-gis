@@ -240,7 +240,9 @@ ctx.log.info("after " + values.length + "/" + buffer.byteLength);
 `,
     });
     await vi.waitFor(() =>
-      expect(posted.some((p) => p.msg.type === "result" && p.msg.runId === "r-log-data")).toBe(true),
+      expect(posted.some((p) => p.msg.type === "result" && p.msg.runId === "r-log-data")).toBe(
+        true,
+      ),
     );
 
     const logs = posted.filter((p) => p.msg.type === "log" && p.msg.runId === "r-log-data");
