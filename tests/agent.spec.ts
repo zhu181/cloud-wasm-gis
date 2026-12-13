@@ -237,4 +237,45 @@ test.describe("agent tools", () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test("a lowered get_artifact cap refuses over-cap bytes and names the page download", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const consoleErrors = collectErrors(page);
+    await page.route("**/config.json", (route) => route.fulfill({ status: 404, body: "" }));
+    // The test-only seam (ADR-0019 §5): the real page reads the cap from the URL.
+    await page.goto("/?maxArtifactBytes=1");
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (await toolNames(page))?.length ?? 0;
+          } catch {
+            return 0;
+          }
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(3);
+
+    const run = await callTool(page, "run_script", {
+      script:
+        'await ctx.map.addLayer("NDVI", { values: new Float64Array([0, 1, 0, 1]), width: 2, height: 2 }, ' +
+        '{ bbox: [-1, -1, 1, 1], palette: "gray" });',
+    });
+    expect(run.status).toBe("ok");
+    const png = run.artifacts?.find((artifact) => artifact.kind === "png");
+    expect(png?.bytes).toBeGreaterThan(1);
+
+    const refused = await callTool(page, "get_artifact", {
+      runId: run.runId,
+      name: png?.name,
+    });
+    expect(refused.status).toBe("error");
+    expect(refused.error).toContain(`${png?.bytes} bytes`);
+    expect(refused.error).toContain("page download");
+
+    expect(consoleErrors).toEqual([]);
+  });
 });

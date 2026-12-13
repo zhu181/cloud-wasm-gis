@@ -1,0 +1,117 @@
+// The layer row's disabled export states (issue #36 review): the state is
+// reachable only from a layer's own data (empty bytes, no provenance Item), so
+// it is tested here at the rendering seam — disabled, described, explained.
+
+import { describe, expect, test } from "vite-plus/test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Window } from "happy-dom";
+import { LayerPanel, StacResults } from "../src/map/LayerPanel.tsx";
+import type { PngLayer } from "../src/map/layers.ts";
+import type { StacItem } from "../src/worker/protocol.ts";
+
+function stacItem(): StacItem {
+  return {
+    type: "Feature",
+    id: "local://run/ndvi",
+    collection: "local",
+    bbox: [-1, -1, 1, 1],
+    geometry: { type: "Polygon", coordinates: [] },
+    properties: { datetime: "2026-01-01T00:00:00Z", processed_by: "local" },
+    assets: { data: { href: "local://run/ndvi.png" } },
+  } as StacItem;
+}
+
+function pngLayer(overrides: Partial<PngLayer> = {}): PngLayer {
+  return {
+    kind: "png",
+    requestId: "req-1",
+    id: "layer-1",
+    name: "NDVI",
+    provenance: "local",
+    opacity: 1,
+    runId: "run-1",
+    url: "blob:png",
+    bbox: [-1, -1, 1, 1],
+    bytes: new Uint8Array([1, 2, 3, 4]).buffer,
+    item: stacItem(),
+    ...overrides,
+  };
+}
+
+function documentFor(markup: string): Document {
+  const window = new Window();
+  window.document.body.innerHTML = markup;
+  return window.document as unknown as Document;
+}
+
+function renderLayers(layer: PngLayer): Document {
+  return documentFor(
+    renderToStaticMarkup(
+      createElement(LayerPanel, { layers: [layer], onDownload: () => {}, onRemove: () => {} }),
+    ),
+  );
+}
+
+describe("layer export buttons", () => {
+  test("an empty raster is disabled and points at its accessible explanation", () => {
+    const layer = pngLayer({ bytes: new ArrayBuffer(0) });
+    const document = renderLayers(layer);
+    const button = document.querySelector('[data-testid="download-png"]') as HTMLButtonElement;
+    const whyId = `why-${layer.id}-png`;
+
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-describedby")).toBe(whyId);
+    expect(document.getElementById(whyId)?.textContent).toBe(
+      "No encoded PNG bytes were retained for this layer.",
+    );
+  });
+
+  test("a layer with bytes and an Item has both exports enabled", () => {
+    const document = renderLayers(pngLayer());
+    const raster = document.querySelector('[data-testid="download-png"]') as HTMLButtonElement;
+    const item = document.querySelector('[data-testid="download-stac-item"]') as HTMLButtonElement;
+
+    expect(raster.disabled).toBe(false);
+    expect(raster.getAttribute("aria-describedby")).toBeNull();
+    expect(item.disabled).toBe(false);
+    expect(item.getAttribute("aria-describedby")).toBeNull();
+    expect(document.querySelectorAll(".sr-only[id^='why-']")).toHaveLength(0);
+  });
+
+  test("a layer without a provenance Item disables only the STAC export, with its reason", () => {
+    const layer = pngLayer({ item: undefined });
+    const document = renderLayers(layer);
+    const raster = document.querySelector('[data-testid="download-png"]') as HTMLButtonElement;
+    const item = document.querySelector('[data-testid="download-stac-item"]') as HTMLButtonElement;
+    const whyId = `why-${layer.id}-json`;
+
+    expect(raster.disabled).toBe(false);
+    expect(item.disabled).toBe(true);
+    expect(item.getAttribute("aria-describedby")).toBe(whyId);
+    expect(document.getElementById(whyId)?.textContent).toBe(
+      "This layer arrived without a provenance STAC Item.",
+    );
+  });
+
+  test("an empty Scenes search disables its export with an explanation", () => {
+    const document = documentFor(
+      renderToStaticMarkup(
+        createElement(StacResults, {
+          items: [],
+          selectedId: null,
+          onSelect: () => {},
+          onDownload: () => {},
+        }),
+      ),
+    );
+    const button = document.querySelector('[data-testid="download-scenes"]') as HTMLButtonElement;
+    const whyId = button.getAttribute("aria-describedby");
+
+    expect(button.disabled).toBe(true);
+    expect(whyId).toBe("scenes-download-why");
+    expect(document.getElementById(whyId!)?.textContent).toBe(
+      "No scenes to export — draw a box or run a search first.",
+    );
+  });
+});

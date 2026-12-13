@@ -1,6 +1,49 @@
 import type { MapLayer } from "./layers.ts";
-import type { ArtifactKind } from "./artifacts.ts";
+import { ARTIFACT_KIND_META, type ArtifactKind } from "./artifacts.ts";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { Panel } from "../shell/Panel.tsx";
+
+interface ExportButtonProps {
+  testId: string;
+  buttonLabel: string;
+  ariaLabel: string;
+  title: string;
+  /** The accessible explanation for a disabled button; its presence disables it. */
+  explanation?: { id: string; text: string };
+  onClick(event: ReactMouseEvent<HTMLButtonElement>): void;
+}
+
+/** One export button, disabled with an `aria-describedby` explanation if needed. */
+function ExportButton({
+  testId,
+  buttonLabel,
+  ariaLabel,
+  title,
+  explanation,
+  onClick,
+}: ExportButtonProps): ReactNode {
+  return (
+    <>
+      <button
+        type="button"
+        className="quiet"
+        data-testid={testId}
+        aria-label={ariaLabel}
+        aria-describedby={explanation?.id}
+        title={explanation?.text ?? title}
+        disabled={explanation !== undefined}
+        onClick={onClick}
+      >
+        {buttonLabel}
+      </button>
+      {explanation === undefined ? null : (
+        <span className="sr-only" id={explanation.id}>
+          {explanation.text}
+        </span>
+      )}
+    </>
+  );
+}
 
 export interface LayerPanelProps {
   layers: MapLayer[];
@@ -17,9 +60,9 @@ export function LayerPanel({ layers, onDownload, onRemove }: LayerPanelProps) {
         <ul className="rows">
           {layers.map((layer) => {
             const empty = layer.bytes.byteLength === 0;
-            const extension = layer.kind === "png" ? "png" : "tif";
-            const label = layer.kind === "png" ? "PNG" : "COG";
-            const whyId = `why-${layer.id}-${extension}`;
+            const meta = ARTIFACT_KIND_META[layer.kind];
+            const label = meta.label;
+            const whyId = `why-${layer.id}-${meta.extension}`;
             const itemWhyId = `why-${layer.id}-json`;
             return (
               <li
@@ -38,38 +81,36 @@ export function LayerPanel({ layers, onDownload, onRemove }: LayerPanelProps) {
                     {layer.provenance}
                   </span>
                   <span className="row-actions">
-                    <button
-                      type="button"
-                      className="quiet"
-                      data-testid={`download-${layer.kind}`}
-                      aria-label={`Download ${layer.name} as ${label}`}
-                      aria-describedby={empty ? whyId : undefined}
-                      title={
+                    <ExportButton
+                      testId={`download-${layer.kind}`}
+                      buttonLabel={label}
+                      ariaLabel={`Download ${layer.name} as ${label}`}
+                      title={`Download the layer's own ${label} bytes`}
+                      explanation={
                         empty
-                          ? `No encoded ${label} bytes were retained for this layer.`
-                          : `Download the layer's own ${label} bytes`
+                          ? {
+                              id: whyId,
+                              text: `No encoded ${label} bytes were retained for this layer.`,
+                            }
+                          : undefined
                       }
-                      disabled={empty}
                       onClick={() => onDownload(layer.id, layer.kind)}
-                    >
-                      {label}
-                    </button>
-                    <button
-                      type="button"
-                      className="quiet"
-                      data-testid="download-stac-item"
-                      aria-label={`Download ${layer.name}'s provenance STAC Item`}
-                      aria-describedby={layer.item === undefined ? itemWhyId : undefined}
-                      title={
+                    />
+                    <ExportButton
+                      testId="download-stac-item"
+                      buttonLabel="STAC"
+                      ariaLabel={`Download ${layer.name}'s provenance STAC Item`}
+                      title="Download the provenance STAC Item as JSON"
+                      explanation={
                         layer.item === undefined
-                          ? "This layer arrived without a provenance STAC Item."
-                          : "Download the provenance STAC Item as JSON"
+                          ? {
+                              id: itemWhyId,
+                              text: "This layer arrived without a provenance STAC Item.",
+                            }
+                          : undefined
                       }
-                      disabled={layer.item === undefined}
                       onClick={() => onDownload(layer.id, "stac-item")}
-                    >
-                      STAC
-                    </button>
+                    />
                     <button
                       type="button"
                       className="quiet"
@@ -80,16 +121,6 @@ export function LayerPanel({ layers, onDownload, onRemove }: LayerPanelProps) {
                       Remove
                     </button>
                   </span>
-                  {empty ? (
-                    <span className="sr-only" id={whyId}>
-                      No encoded {label} bytes were retained for this layer.
-                    </span>
-                  ) : null}
-                  {layer.item === undefined ? (
-                    <span className="sr-only" id={itemWhyId}>
-                      This layer arrived without a provenance STAC Item.
-                    </span>
-                  ) : null}
                   <code>{layer.id.slice(0, 8)}</code>
                 </span>
               </li>
@@ -121,32 +152,26 @@ export function StacResults({ items, selectedId, onSelect, onDownload }: StacRes
       testId="stac-results"
       actions={
         <>
-          <button
-            type="button"
-            className="quiet"
-            data-testid="download-scenes"
-            aria-label="Download this search as a STAC ItemCollection"
-            aria-describedby={empty ? "scenes-download-why" : undefined}
-            title={
+          <ExportButton
+            testId="download-scenes"
+            buttonLabel="STAC"
+            ariaLabel="Download this search as a STAC ItemCollection"
+            title="Download the current search as a STAC ItemCollection"
+            explanation={
               empty
-                ? "No scenes to export — draw a box or run a search first."
-                : "Download the current search as a STAC ItemCollection"
+                ? {
+                    id: "scenes-download-why",
+                    text: "No scenes to export — draw a box or run a search first.",
+                  }
+                : undefined
             }
-            disabled={empty}
             onClick={(event) => {
               // The button is on <summary>; do not also collapse the panel.
               event.preventDefault();
               event.stopPropagation();
               onDownload();
             }}
-          >
-            STAC
-          </button>
-          {empty ? (
-            <span className="sr-only" id="scenes-download-why">
-              No scenes to export — draw a box or run a search first.
-            </span>
-          ) : null}
+          />
         </>
       }
     >

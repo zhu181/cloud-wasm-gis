@@ -57,6 +57,21 @@ function readBasemap(): BasemapId {
   return DEFAULT_BASEMAP;
 }
 
+/**
+ * Test seam for the get_artifact byte cap (ADR-0019 §5): a page opened with
+ * `?maxArtifactBytes=` lowers the cap so an e2e test can reach the refusal.
+ */
+function readArtifactCap(): number | undefined {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("maxArtifactBytes");
+    if (raw === null) return undefined;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** One agent tool call's Run, while it is in flight. */
 interface AgentRun {
   runId: string;
@@ -162,6 +177,17 @@ export default function App() {
     pending.resolve(outcome);
   }
 
+  /**
+   * One step for every layer row: state, artifacts, the ack that resolves the
+   * worker's ctx.map.addLayer promise, and the agent's layer ids.
+   */
+  function registerLayer(layer: MapLayer): void {
+    setLayers((prev) => [...prev, layer]);
+    artifactsRef.current.addLayer(layer);
+    workerRef.current?.layerAdded(layer.runId, layer.requestId, layer.id);
+    agentRunRef.current?.layerIds.push(layer.id);
+  }
+
   useEffect(() => {
     let alive = true;
     void discoverBackend(import.meta.env.BASE_URL).then((config) => {
@@ -247,7 +273,7 @@ export default function App() {
         return artifactsRef.current.get(query.runId, query.name, query.kind);
       },
     };
-    void registerAgentTools(bridge).catch((error: unknown) =>
+    void registerAgentTools(bridge, { maxArtifactBytes: readArtifactCap() }).catch((error: unknown) =>
       console.warn("agent tools not registered:", error),
     );
     // runScript only reads refs and stable setters, like handleMessage above.
@@ -314,10 +340,7 @@ export default function App() {
             opacity: 1,
             runId: msg.runId,
           };
-          setLayers((prev) => [...prev, layer]);
-          artifactsRef.current.addLayer(layer);
-          workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
-          agentRunRef.current?.layerIds.push(id);
+          registerLayer(layer);
           break;
         }
         if (msg.payload.kind !== "png") {
@@ -344,11 +367,7 @@ export default function App() {
           opacity: 1,
           runId: msg.runId,
         };
-        setLayers((prev) => [...prev, layer]);
-        artifactsRef.current.addLayer(layer);
-        // The ack is what resolves the worker's ctx.map.addLayer promise.
-        workerRef.current?.layerAdded(msg.runId, msg.layerRequestId, id);
-        agentRunRef.current?.layerIds.push(id);
+        registerLayer(layer);
         break;
       }
       case "result":

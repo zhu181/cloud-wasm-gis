@@ -32,8 +32,11 @@ and discarded; a search's `Item`s sit in React state with no way out. So the rea
 5. **Agents get descriptors and one fetch tool.** A Run's outcome gains
    `artifacts: { name, kind, mime, bytes, layerId? }[]`, and a third agent tool
    `get_artifact({ runId?, name, kind? })` returns base64 bytes below 4 MiB and an explicit error naming
-   the size above it. `kind` disambiguates a layer's raster from its same-named provenance Item. This amends
-   ADR-0017's "exactly two tools".
+   the size above it. `kind` disambiguates a layer's raster from its same-named provenance Item; omitting
+   `runId` means the most recent Run that registered at least one artifact. This amends ADR-0017's "exactly
+   two tools". The cap defaults to 4 MiB and is injectable for tests; the page reads a test-only
+   `?maxArtifactBytes=` query parameter into `registerAgentTools(bridge, { maxArtifactBytes })`, so an e2e
+   test drives the real page/MCP surface over the seam instead of only a unit test.
 
 ## Why not a `ctx.export` API
 

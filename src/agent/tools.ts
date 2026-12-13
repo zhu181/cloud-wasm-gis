@@ -10,6 +10,7 @@
 
 import ctxApiText from "../../docs/ctx-api.md?raw";
 import {
+  ARTIFACT_KINDS,
   formatBytes,
   toBase64,
   type Artifact,
@@ -37,7 +38,7 @@ export interface RunOutcome {
 export interface AgentBridge {
   run(script: string, onLog: (line: string) => void, signal: AbortSignal): Promise<RunOutcome>;
   cancel(): void;
-  /** `runId` omitted means the most recent Run (ADR-0019 §5). */
+  /** `runId` omitted means the most recent Run with artifacts (ADR-0019 §5). */
   getArtifact(query: ArtifactQuery): Artifact | undefined;
 }
 
@@ -75,7 +76,7 @@ const GET_CTX_API_DESCRIPTION =
   "Return the reference for `ctx` (stac, run, plugin, openeo, map). Pass `section` to get one part.";
 
 const GET_ARTIFACT_DESCRIPTION =
-  "Return one artifact's bytes as base64, by `name` from a run_script result. A layer's raster and its provenance Item can share a `name`; pass `kind` to pick one. Omit `runId` for the most recent Run. Results are capped at 4 MiB; larger artifacts must be downloaded from the page.";
+  "Return one artifact's bytes as base64, by `name` from a run_script result. A layer's raster and its provenance Item can share a `name`; pass `kind` to pick one. Omit `runId` for the most recent Run that registered at least one artifact. Results are capped at 4 MiB; larger artifacts must be downloaded from the page.";
 
 /** The failure shape the run tools use — never a throw (design §3.3). */
 function failed(message: string): RunOutcome {
@@ -97,6 +98,11 @@ function capped(outcome: RunOutcome): RunOutcome {
     logs: outcome.logs.slice(-MAX_LOGS),
     layerIds: outcome.layerIds.slice(0, MAX_LAYER_IDS),
   };
+}
+
+/** A tool failure is `status: "error"` — the same shape run_script returns. */
+function toolError(message: string): { status: "error"; error: string } {
+  return { status: "error", error: message };
 }
 
 export interface AgentToolOptions {
@@ -168,7 +174,7 @@ export function createAgentTools(
         properties: {
           runId: { type: "string" },
           name: { type: "string", minLength: 1 },
-          kind: { enum: ["png", "cog", "stac-item", "stac-items"] },
+          kind: { enum: [...ARTIFACT_KINDS] },
         },
         required: ["name"],
       },
@@ -180,16 +186,16 @@ export function createAgentTools(
           kind?: unknown;
         };
         if (typeof name !== "string" || name.trim() === "") {
-          return { error: "get_artifact needs a non-empty `name` string" };
+          return toolError("get_artifact needs a non-empty `name` string");
         }
         if (runId !== undefined && typeof runId !== "string") {
-          return { error: "get_artifact's `runId` must be a string when provided" };
+          return toolError("get_artifact's `runId` must be a string when provided");
         }
         if (
           kind !== undefined &&
-          (typeof kind !== "string" || !["png", "cog", "stac-item", "stac-items"].includes(kind))
+          (typeof kind !== "string" || !(ARTIFACT_KINDS as readonly string[]).includes(kind))
         ) {
-          return { error: "get_artifact's `kind` must be png, cog, stac-item or stac-items" };
+          return toolError("get_artifact's `kind` must be png, cog, stac-item or stac-items");
         }
         const artifact = bridge.getArtifact({
           runId,
@@ -197,13 +203,13 @@ export function createAgentTools(
           ...(kind === undefined ? {} : { kind: kind as ArtifactKind }),
         });
         if (artifact === undefined) {
-          const where = runId === undefined ? "the most recent run" : `run ${runId}`;
-          return { error: `no artifact named "${name}" in ${where}` };
+          const where = runId === undefined ? "the most recent run with artifacts" : `run ${runId}`;
+          return toolError(`no artifact named "${name}" in ${where}`);
         }
         if (artifact.data.byteLength > maxArtifactBytes) {
-          return {
-            error: `artifact "${artifact.name}" is ${artifact.data.byteLength} bytes (${formatBytes(artifact.data.byteLength)}); get_artifact returns at most ${formatBytes(maxArtifactBytes)}. Use the page download instead.`,
-          };
+          return toolError(
+            `artifact "${artifact.name}" is ${artifact.data.byteLength} bytes (${formatBytes(artifact.data.byteLength)}); get_artifact returns at most ${formatBytes(maxArtifactBytes)}. Use the page download instead.`,
+          );
         }
         return {
           name: artifact.name,

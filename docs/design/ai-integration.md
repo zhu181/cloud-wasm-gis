@@ -3,7 +3,7 @@
 | Item | Value |
 | --- | --- |
 | Document status | Design final (ready to enter implementation) |
-| Positioning | Two WebMCP tools over the existing worker; no second runtime |
+| Positioning | Three WebMCP tools over the existing worker; no second runtime |
 | Decided by | ADR-0017 (`docs/adr/0017-the-page-registers-webmcp-agent-tools.md`) |
 | Depends on | `docs/ctx-api.md` (single API reference), `src/worker/useScriptWorker.ts`, `src/shell/run-rail` (design) |
 | Generated | 2026-12-11 |
@@ -13,7 +13,7 @@
 ## 1. What this is, and what it is not
 
 An agent that can drive the app — search STAC, run the kernel, render layers — by writing the same script a
-student writes. The page advertises two functions through `document.modelContext`; the browser hands them to its
+student writes. The page advertises three functions through `document.modelContext`; the browser hands them to its
 agent. Everything below that line is the code that already exists.
 
 ```
@@ -86,11 +86,16 @@ rather than an error — an agent that guesses wrong should still get the refere
 ### 2.3 `get_artifact`
 
 `get_artifact({ runId?, name, kind? })` returns one artifact's bytes as base64, with its name, MIME type and byte
-count. Omitting `runId` means the most recent Run. A layer's raster and its provenance Item can share a `name`
+count. Omitting `runId` means the most recent Run that registered at least one artifact — a Run with no artifacts
+is skipped, so "latest" and "has something to fetch" never disagree. A layer's raster and its provenance Item can
+share a `name`
 (their filenames differ by extension); `kind` (`png`, `cog`, `stac-item`, `stac-items`) picks one, and without it
 the raster wins. The cap is 4 MiB; above it the tool returns an error naming the actual size and pointing at the
-page download, because a tool result is an answer, not a payload. The cap is injectable for tests
-(`createAgentTools(bridge, { maxArtifactBytes })`) so no test allocates 4 MiB.
+page download, because a tool result is an answer, not a payload. Errors use the same shape as `run_script` —
+`{ "status": "error", "error": "…" }` — never a bare `{ "error": "…" }`. The cap is injectable for tests
+(`createAgentTools(bridge, { maxArtifactBytes })`), and the page reads a test-only `?maxArtifactBytes=` override
+into `registerAgentTools(bridge, { maxArtifactBytes })` (ADR-0019 §5) so an e2e test can drive the real surface
+without allocating 4 MiB.
 
 **The body is `docs/ctx-api.md` imported with `?raw`.** There is no second copy of the API to keep in step: the
 same file a human reads is the file the agent reads, and `ctx.d.ts` stays the editor's source of truth for types.
@@ -104,25 +109,27 @@ If that file grows past a comfortable tool result, the fix is a `##`-heading spl
 |---|---|
 | `src/agent/tools.ts` | The three tool definitions and their `execute` bodies. No React, no DOM beyond `document`. |
 | `src/agent/register.ts` | Feature detect, polyfill fallback, `registerTool` calls, `AbortController` kept for the page lifetime. |
-| `src/App.tsx` | Builds the bridge and calls `registerAgentTools(bridge)` once inside an effect. Fire-and-forget; failure is logged, never thrown. `main.tsx` is untouched: registration lives where the worker is. |
+| `src/App.tsx` | Builds the bridge and calls `registerAgentTools(bridge, { maxArtifactBytes })` once inside an effect. Fire-and-forget; failure is logged, never thrown. `main.tsx` is untouched: registration lives where the worker is. |
 | `src/agent/relay-embed.html` | The relay `<script>` tag for a local copy of `index.html` (§6). Not shipped. |
 | `src/agent/README.md` | The relay paragraph from §6, kept next to the code that makes it work. |
 
 ### 3.2 The call path
 
-Both `execute` bodies need the worker. The page already owns exactly one (`useScriptWorker`), so `register.ts`
+All three `execute` bodies need the worker. The page already owns exactly one (`useScriptWorker`), so `register.ts`
 receives a small interface rather than the hook:
 
 ```ts
 export interface AgentBridge {
   run(script: string, onLog: (line: string) => void, signal: AbortSignal): Promise<RunOutcome>;
   cancel(): void;
+  getArtifact(query: ArtifactQuery): Artifact | undefined;
 }
 ```
 
-`src/App.tsx` builds it from the values it already holds (`runScript`, `logs`, `layers`) and passes it to
-`registerAgentTools(bridge)` inside an effect. That keeps `src/agent/` testable without React and keeps a single
-worker (ADR-0004).
+`getArtifact` reads the page's own `ArtifactRegistry`, so the tool and the download button see the same bytes.
+`src/App.tsx` builds the bridge from the values it already holds (`runScript`, `logs`, `layers`, the registry) and
+passes it to `registerAgentTools(bridge, options)` inside an effect. That keeps `src/agent/` testable without React
+and keeps a single worker (ADR-0004).
 
 ### 3.3 Concurrency and cancellation
 
@@ -137,8 +144,8 @@ worker (ADR-0004).
 
 ### 3.4 Registration lifecycle
 
-`registerTool` has no counterpart: unregistering means aborting the `AbortSignal` passed at registration. Both
-tools are registered once and live for the page's lifetime, so an `AbortController` created in `register.ts` and
+`registerTool` has no counterpart: unregistering means aborting the `AbortSignal` passed at registration. All
+three tools are registered once and live for the page's lifetime, so an `AbortController` created in `register.ts` and
 aborted on `beforeunload` is the whole lifecycle. No per-run registration, ever.
 
 ## 4. Feature detection and the polyfill
@@ -168,7 +175,7 @@ The agent gains no capability a student does not already have. Concretely:
 - **The tool input is untrusted.** `script` is length-capped, and it lands in the same evaluator the editor feeds —
   which is already the documented sandbox boundary (ADR-0006), not a new one.
 - **No ambient authority is exported.** `get_ctx_api` returns a checked-in document. No token, no backend URL, no
-  cookie is reachable through either tool.
+  cookie is reachable through any tool.
 - **Output is capped** (40 log lines, `layerIds` truncated to 20) so a runaway script cannot turn into a 2 MB tool
   result.
 
@@ -202,7 +209,7 @@ testable in CI.
 
 | # | Slice | Done when |
 |---|---|---|
-| 1 | `src/agent/tools.ts` + registration behind a flag-less feature detect | `getTools()` lists both tools in dev |
+| 1 | `src/agent/tools.ts` + registration behind a flag-less feature detect | `getTools()` lists all three tools in dev |
 | 2 | Bridge + worker plumbing, cancellation, single-run guard | `executeTool` drives a real search → NDVI → layer |
 | 3 | Polyfill + unit tests | `npm test` covers §7 rows 1–3 |
 | 4 | E2E rows 4–5 | CI green on stable Chrome |
@@ -211,7 +218,7 @@ testable in CI.
 ## 9. Open (deliberately deferred)
 
 - **`validate_script`** — a static check (parse, forbidden identifiers, `ctx` member existence) that returns
-  diagnostics without executing. It is the fallback shape if a transport ever disappears, and a good third tool if
+  diagnostics without executing. It is the fallback shape if a transport ever disappears, and a good fourth tool if
   agents keep writing scripts that fail twice for the same reason.
 - **Typed per-member tools** — rejected in ADR-0017 as the default, not forever. Revisit only with evidence that
   scripts are the wrong medium for a specific task, e.g. a raster query an agent makes ten times per session.
