@@ -71,10 +71,10 @@ Returns, as a plain object MCP will serialise as structured content:
 {
   "name": "get_ctx_api",
   "title": "Read the ctx API reference",
-  "description": "Return the reference for `ctx` (stac, run, plugin, openeo, map). Pass `section` to get one part.",
+  "description": "Return the reference for `ctx` (stac, raster, map, run, plugin, openeo). Pass `section` to get one part — `raster` covers window/load/open/readBand/stats/writeCOG.",
   "inputSchema": {
     "type": "object",
-    "properties": { "section": { "enum": ["stac", "run", "plugin", "openeo", "map"] } }
+    "properties": { "section": { "enum": ["stac", "raster", "map", "run", "plugin", "openeo"] } }
   },
   "annotations": { "readOnlyHint": true }
 }

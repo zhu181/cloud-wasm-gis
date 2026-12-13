@@ -7,6 +7,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { registerAgentTools } from "../src/agent/register.ts";
 import {
+  CTX_SECTIONS,
   MAX_ARTIFACT_BYTES,
   MAX_LAYER_IDS,
   MAX_LOGS,
@@ -105,10 +106,18 @@ describe("the three tools", () => {
     expect(schema.properties.script.maxLength).toBe(MAX_SCRIPT_CHARS);
   });
 
-  test("get_ctx_api offers the five sections", () => {
+  test("get_ctx_api offers every implemented section", () => {
     const [, api] = createAgentTools(bridge(async () => outcome()));
     const schema = api.inputSchema as { properties: { section: { enum: string[] } } };
-    expect(schema.properties.section.enum).toEqual(["stac", "run", "plugin", "openeo", "map"]);
+    expect(schema.properties.section.enum).toEqual([
+      "stac",
+      "raster",
+      "map",
+      "run",
+      "plugin",
+      "openeo",
+    ]);
+    expect(schema.properties.section.enum).toEqual([...CTX_SECTIONS]);
   });
 
   test("annotations say run_script writes and get_ctx_api only reads", () => {
@@ -330,13 +339,34 @@ describe("get_ctx_api", () => {
     const stac = sliceCtxApi("stac");
     expect(stac.startsWith("## 2.")).toBe(true);
     expect(stac).toContain("search(q:");
-    expect(stac).not.toContain("ctx.raster");
+    // §2's status note points at `ctx.raster.window(item)` on purpose, so cut at
+    // the next heading rather than at another section's name.
+    expect(stac).not.toContain("## 3.");
   });
 
   test("plugin shares the ctx.run heading", () => {
     const plugin = sliceCtxApi("plugin");
     expect(plugin).toContain("ctx.plugin");
     expect(plugin.startsWith("## 5.")).toBe(true);
+  });
+
+  test("every offered section slices to its own heading, not the whole doc", () => {
+    // sliceCtxApi answers an unknown section with the whole doc, so a section
+    // the doc renamed would still look served — assert the slice is a section.
+    const all = sliceCtxApi();
+    for (const section of CTX_SECTIONS) {
+      const slice = sliceCtxApi(section);
+      expect(slice, section).not.toBe(all);
+      expect(slice.startsWith("## "), section).toBe(true);
+      expect(slice, section).toContain(`ctx.${section}`);
+    }
+    // The raster section is why this list exists: writeCOG/open/readBand/stats
+    // are script surface an agent must be able to find by section.
+    const raster = sliceCtxApi("raster");
+    for (const member of ["window", "load", "open", "readBand", "stats", "writeCOG"]) {
+      expect(raster, member).toContain(member);
+    }
+    expect(raster).not.toContain("ctx.openeo");
   });
 
   test("an unknown section falls back to the whole document", () => {

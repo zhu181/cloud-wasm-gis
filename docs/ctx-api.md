@@ -1,8 +1,8 @@
 # `ctx` v1 — the script-facing contract
 
 Status: **pinned v1** (resolves #8; raster reads go through `await ctx.raster.window(...)`). This file *is* the source of truth: the Monaco `ctx.d.ts` shipped to the
-editor is generated from the declarations below, and the worker implements them literally. Signatures marked
-**[pinned]** are copied from a real package (see `research/`), not invented.
+editor must declare every member below, and the worker implements them literally — `tests/ctx-types.test.ts` reads these declarations and fails when the two
+drift. Signatures marked **[pinned]** are copied from a real package (see `research/`), not invented.
 
 ## 0. Conventions
 
@@ -19,7 +19,6 @@ editor is generated from the declarations below, and the worker implements them 
 
 ```ts
 type BBox = [west: number, south: number, east: number, north: number];
-type LonLat = [lon: number, lat: number];
 
 interface StacItem {
   type: "Feature";
@@ -62,6 +61,7 @@ interface RasterWindow {
   values: Float64Array;                     // row-major, width*height
   width: number; height: number;
   transform: Float64Array;                  // geotransform of the window
+  bbox: BBox;                               // WGS84 envelope actually covered (after clamping)
   epsg: number | undefined;
   nodata: number | undefined;
 }
@@ -87,8 +87,10 @@ interface StacApi {
 }
 ```
 
-`asset()` exists because signing is catalogue-specific (Planetary Computer SAS lives 15–45 min) and must never
-be a script's job. It returns a signed URL and refreshes transparently on `403`.
+**Status: `search()` in v1; `item()` and `asset()` not in v1.** `item()` is a one-id fetch; `asset()` would
+return the asset URL a raster read should use — signing is catalogue-specific (Planetary Computer SAS lives
+15–45 min) and must never be a script's job. Neither is implemented today: `ctx.raster.window(item)` resolves
+the asset itself, so a script never needs the URL, and `search()` is how an item is found.
 
 ## 3. `ctx.raster` — COG reading
 
@@ -109,8 +111,10 @@ interface RasterApi {
     level?: number;                          // overview index; inferred from window size
   }): Promise<CogBytes>;                     // today: whole-file `{ asset }` only
 
-  /** Open in-memory COG bytes. Synchronous underlying call; the wasm handle must be disposed. */
-  open(bytes: CogBytes | ArrayBuffer): RasterHandle;
+  /** Open in-memory COG bytes as a band-readable handle. The parse is a synchronous
+   *  kernel call, but the wasm module loads on first use, so the method is async
+   *  (like writeCOG). The handle is disposed at run end unless the script disposes it. */
+  open(bytes: CogBytes | ArrayBuffer): Promise<RasterHandle>;
 
   readBand(handle: RasterHandle, band: number): Float64Array;      // [pinned] read_band_f64
 
@@ -146,9 +150,13 @@ Rules the implementation must honour:
   `{backendUrl}/api/fetch?url=…` instead of the origin — same `206` assertion, so a proxy that drops `Range`
   fails loudly rather than streaming the whole file (`docs/thin-backend.md` §3, the two-way criterion). The whole-file `load()` path exists for scripts
   that genuinely need every pixel; it must not be what a bbox AOI flows through.
-- `open()`/`window()` produce handles holding wasm memory; the runner disposes them at script end even if the
-  script forgets (§9).
-- `readBand` is blocking: it returns a plain `Float64Array` copy that survives the handle.
+- `open()` produces a handle holding wasm memory; the runner disposes it at script end even if the script
+  forgets (§9). `window()` returns plain values, not a handle.
+- `readBand` is blocking: it returns a plain `Float64Array` copy that survives the handle. It refuses a
+  disposed handle and an out-of-range band (`INVALID_INPUT`), and a band bigger than the memory budget is
+  `QUOTA`.
+- `stats` skips `NaN` and the raster's `nodata` value and counts only valid pixels; a band with none is
+  `INVALID_INPUT`, never a `NaN` range dressed up as numbers.
 - `writeCOG` encodes through the pinned `CogBuilder` (tiled, with overviews and GDAL ghost metadata), so its
   bytes are a real COG — any downstream reader takes them unchanged. Shape, values length, `epsg`, `transform`,
   `compression` and `dtype` are validated before the wasm call (`INVALID_INPUT`); the pixel array and the
@@ -222,6 +230,9 @@ interface VectorApi {
   count(fc: GeoJSONFeatureCollection): number;
 }
 ```
+
+**Status: not in v1.** The shape is reserved for the vector-layer slice; `ctx.vector` is absent from the
+runtime and from `ctx.d.ts` until that lands, so no script can reach it today.
 
 ## 5. `ctx.run` / `ctx.plugin` — a curated kernel surface and user WASI modules
 
