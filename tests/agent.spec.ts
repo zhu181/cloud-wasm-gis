@@ -69,6 +69,11 @@ return scene;
 
 test.describe("agent tools", () => {
   test("registers exactly run_script and get_ctx_api", async ({ page }) => {
+    // The 30 s default is shared with page.goto, the registration poll, and the
+    // tool call; a saturated 18-worker run can spend it before the call. The
+    // poll keeps its own 30 s bound, so a real registration failure still fails
+    // as a poll assertion.
+    test.setTimeout(120_000);
     const consoleErrors = collectErrors(page);
     // No backend in tests (ADR-0011): a stub beats a tracked public/config.json.
     await page.route("**/config.json", (route) => route.fulfill({ status: 404, body: "" }));
@@ -97,6 +102,9 @@ test.describe("agent tools", () => {
   });
 
   test("a broken script is an error result, not a rejected call", async ({ page }) => {
+    // Same budget as the registration test above: under load, page.goto can use
+    // most of the default 30 s before the script-error call runs.
+    test.setTimeout(120_000);
     const consoleErrors = collectErrors(page);
     // No backend in tests (ADR-0011): a stub beats a tracked public/config.json.
     await page.route("**/config.json", (route) => route.fulfill({ status: 404, body: "" }));
