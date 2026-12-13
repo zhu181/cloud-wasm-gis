@@ -34,7 +34,7 @@
     "@monaco-editor/react": "^4.7.0",
     "@w3c/webmcp-polyfill": "^0.2.2",
     "geolibre-wasm": "1.9.0",
-    "maplibre-gl": "6.21.0",
+    "maplibre-gl": "6.22.0",
     "monaco-editor": "^0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -42,17 +42,17 @@
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "^7.0.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@playwright/test": "^1.58.2",
-    "@types/node": "^26.6.6",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "happy-dom": "^21.0.4",
     "typescript": "~7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
-    "vite-plus": "1.9.0",
+    "vite-plus": "1.10.0",
     "webmcp-types": "^0.2.1",
-    "wrangler": "^4.171.1"
+    "wrangler": "^4.173.1"
   },
   "overrides": {
     "dompurify": "^3.5.1",
