@@ -35,6 +35,14 @@ export interface CtxRunHooks {
   backendUrl?: string | null;
 }
 
+/** One run's ctx plus its teardown. `dispose()` releases what the script left
+ *  behind (live raster handles, §9) and must run in a `finally`: a cancelled
+ *  or thrown run leaks wasm memory otherwise. */
+export interface CtxAssembly {
+  ctx: Ctx;
+  dispose(): void;
+}
+
 /** Provenance item for a locally rendered layer (ADR-0005: every layer carries
  *  the item it came from; locally computed images get a synthetic local item). */
 function localLayerItem(name: string, bbox: BBox): StacItem {
@@ -49,7 +57,8 @@ function localLayerItem(name: string, bbox: BBox): StacItem {
   };
 }
 
-export function assembleCtx(hooks: CtxRunHooks): Ctx {
+export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
+  const cleanups: (() => void)[] = [];
   const abort = new AbortController();
   const checkCancel = (): void => {
     if (!hooks.isCancelled()) return;
@@ -151,6 +160,7 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
       signal,
       memoryBudget: DEFAULT_MEMORY_BUDGET,
       backendUrl: hooks.backendUrl ?? null,
+      onCleanup: (release) => cleanups.push(release),
     }),
     map,
     openeo: createOpenEoApi({
@@ -159,5 +169,16 @@ export function assembleCtx(hooks: CtxRunHooks): Ctx {
       log,
     }),
   };
-  return ctx;
+  return {
+    ctx,
+    dispose() {
+      for (const cleanup of cleanups.splice(0)) {
+        try {
+          cleanup();
+        } catch {
+          // A release failure must not mask the run's own result.
+        }
+      }
+    },
+  };
 }

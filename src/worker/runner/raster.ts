@@ -10,7 +10,8 @@
 import { transformBounds } from "@developmentseed/proj";
 import { GeoTIFF } from "@developmentseed/geotiff";
 import type { RasterArray } from "@developmentseed/geotiff";
-import type { LogApi, RasterApi, RasterWindow } from "../../editor/ctx.d.ts";
+import type { GeoTiffReader } from "geolibre-wasm";
+import type { LogApi, RasterApi, RasterHandle, RasterWindow } from "../../editor/ctx.d.ts";
 import type { BBox, CogBytes, StacItem } from "../protocol.ts";
 import {
   CtxError,
@@ -43,6 +44,9 @@ export interface RasterRuntime {
   /** Optional thin backend (ADR-0011). When set, reads of CDSE assets go
    *  through its `/api/fetch` byte proxy instead of the browser's origin. */
   backendUrl?: string | null;
+  /** Registers work to run when the script ends, cancelled or not (§9, §10
+   *  rule 5). The runner uses it to dispose raster handles a script leaked. */
+  onCleanup?: (release: () => void) => void;
 }
 
 export interface WindowQuery {
@@ -50,6 +54,15 @@ export interface WindowQuery {
   bbox?: BBox;
   level?: number;
   size?: number;
+}
+
+/** State behind one script-facing RasterHandle. It stays here rather than on
+ *  the handle so a script cannot free the wasm reader twice or swap it out. */
+interface HandleRecord {
+  reader: GeoTiffReader;
+  /** Bytes this handle counts against the memory budget (§9). */
+  cost: number;
+  disposed: boolean;
 }
 
 /** Longest-edge target when neither size nor level is given — keeps a
@@ -396,6 +409,74 @@ export function assetUrl(href: string, backendUrl: string | null | undefined): s
 }
 
 export function createRasterApi(rt: RasterRuntime): RasterApi {
+  // Handles are plain objects; the wasm reader stays in here, so a script can
+  // only dispose it — never free it out from under a later readBand/stats.
+  // Live handles count against the memory budget (§9) and are released at run
+  // end even if the script forgets (§10 rule 5).
+  const handles = new WeakMap<RasterHandle, HandleRecord>();
+  const live = new Set<HandleRecord>();
+  let liveBytes = 0;
+
+  const release = (handle: RasterHandle): void => {
+    const record = handles.get(handle);
+    if (!record || record.disposed) return;
+    record.disposed = true;
+    live.delete(record);
+    liveBytes -= record.cost;
+    record.reader.free();
+  };
+
+  rt.onCleanup?.(() => {
+    for (const record of [...live]) {
+      record.disposed = true;
+      record.reader.free();
+    }
+    live.clear();
+    liveBytes = 0;
+  });
+
+  const recordOf = (handle: RasterHandle): HandleRecord => {
+    const record = handles.get(handle);
+    if (!record) {
+      throw invalidInput(
+        "this is not a raster handle",
+        "open the bytes first: const handle = await ctx.raster.open(bytes)",
+      );
+    }
+    if (record.disposed) {
+      throw invalidInput(
+        "this raster handle was disposed",
+        "open the bytes again with ctx.raster.open(...)",
+      );
+    }
+    return record;
+  };
+
+  /** One band as row-major f64 — the shared body of readBand and stats. */
+  const bandValues = (handle: RasterHandle, band: number): Float64Array => {
+    rt.checkCancel();
+    const reader = recordOf(handle).reader;
+    if (!Number.isInteger(band) || band < 0 || band >= reader.bands) {
+      throw invalidInput(
+        `band ${String(band)} is out of range (the raster has ${reader.bands} band(s))`,
+        "bands are zero-based: 0 is the first band",
+      );
+    }
+    const cost = reader.width * reader.height * 8;
+    if (cost > rt.memoryBudget) {
+      throw quotaError(
+        `reading a ${reader.width}x${reader.height} band needs ${(cost / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
+        "window a smaller area instead of reading the whole band",
+      );
+    }
+    rt.checkCancel();
+    try {
+      return reader.read_band_f64(band); // a copy out of wasm memory
+    } catch (e) {
+      throw toCtxError(e, "DECODE");
+    }
+  };
+
   return {
     async load(item, opts = {}) {
       rt.checkCancel();
@@ -476,6 +557,82 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
       }
       rt.log.info(`reading ${assetKey} of ${item.id}`, { href });
       return windowFromTiff(tiff, q, rt);
+    },
+
+    async open(source) {
+      rt.checkCancel();
+      const data = source instanceof ArrayBuffer ? source : (source as CogBytes | null)?.data;
+      if (!(data instanceof ArrayBuffer)) {
+        throw invalidInput(
+          "open() takes COG bytes (a CogBytes or an ArrayBuffer)",
+          "pass window bytes, or `(await ctx.raster.load(item)).data`",
+        );
+      }
+      const lib = await ensureLib(rt);
+      rt.checkCancel();
+      let reader: GeoTiffReader;
+      try {
+        reader = new lib.GeoTiffReader(new Uint8Array(data));
+      } catch (e) {
+        throw toCtxError(e, "DECODE");
+      }
+      const width = reader.width;
+      const height = reader.height;
+      const bands = reader.bands;
+      const cost = width * height * bands * 8;
+      const overBudget = (): CtxError =>
+        quotaError(
+          liveBytes > 0
+            ? `open: ${width}x${height} x ${bands} band(s) is ${(cost / 2 ** 20).toFixed(0)} MiB and ${(liveBytes / 2 ** 20).toFixed(0)} MiB of handles are already open, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`
+            : `open: ${width}x${height} x ${bands} band(s) is ${(cost / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
+          "dispose handles you are done with, or open a smaller raster",
+        );
+      if (cost > rt.memoryBudget || liveBytes + cost > rt.memoryBudget) {
+        reader.free();
+        throw overBudget();
+      }
+      const handle: RasterHandle = {
+        width,
+        height,
+        bands,
+        epsg: reader.epsg,
+        nodata: reader.nodata,
+        transform: Float64Array.from(reader.geo_transform()),
+        dispose: () => release(handle),
+      };
+      const record: HandleRecord = { reader, cost, disposed: false };
+      handles.set(handle, record);
+      live.add(record);
+      liveBytes += cost;
+      rt.log.debug(`opened ${width}x${height} x ${bands} band(s) COG`, { bytes: data.byteLength });
+      return handle;
+    },
+
+    readBand(handle, band) {
+      return bandValues(handle, band);
+    },
+
+    stats(handle, band = 0) {
+      const values = bandValues(handle, band);
+      const { nodata } = recordOf(handle).reader;
+      let min = Number.POSITIVE_INFINITY;
+      let max = Number.NEGATIVE_INFINITY;
+      let sum = 0;
+      let valid = 0;
+      for (const value of values) {
+        if (Number.isNaN(value) || (nodata !== undefined && value === nodata)) continue;
+        if (value < min) min = value;
+        if (value > max) max = value;
+        sum += value;
+        valid += 1;
+      }
+      if (valid === 0) {
+        throw invalidInput(
+          `stats: band ${band} has no valid pixels (every value is NaN or nodata)`,
+          "mask the no-data area out, or read the band with readBand()",
+        );
+      }
+      return { min, max, mean: sum / valid, valid };
     },
 
     async writeCOG(q) {

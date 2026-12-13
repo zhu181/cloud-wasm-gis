@@ -34,7 +34,7 @@ export const MAX_LOGS = 40;
 export const MAX_LAYER_IDS = 20;
 export const MAX_SCRIPT_CHARS = 200_000;
 
-export const CTX_SECTIONS = ["stac", "run", "plugin", "openeo", "map"] as const;
+export const CTX_SECTIONS = ["stac", "raster", "map", "run", "plugin", "openeo"] as const;
 export type CtxSection = (typeof CTX_SECTIONS)[number];
 
 /**
@@ -58,7 +58,7 @@ const RUN_SCRIPT_DESCRIPTION =
   "Run a JavaScript script against the browser's GIS runtime. `ctx` is the only global (see get_ctx_api). Returns logs, the STAC items produced, and the ids of layers added to the map. Typical script: `const items = await ctx.stac.search({...}); const r = await ctx.run('ndvi', {input: items[0]}); await ctx.map.addLayer(r, {name: 'NDVI'});`";
 
 const GET_CTX_API_DESCRIPTION =
-  "Return the reference for `ctx` (stac, run, plugin, openeo, map). Pass `section` to get one part.";
+  "Return the reference for `ctx` (stac, raster, map, run, plugin, openeo). Pass `section` to get one part — `raster` covers window/load/open/readBand/stats/writeCOG.";
 
 /** The failure shape both tools use — never a throw (design §3.3). */
 function failed(message: string): RunOutcome {

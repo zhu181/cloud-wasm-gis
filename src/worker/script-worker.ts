@@ -79,8 +79,9 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
   const runScript = async (run: ActiveRun, code: string): Promise<void> => {
     const startedAt = performance.now();
     const stdout: string[] = [];
+    let dispose: (() => void) | null = null;
     try {
-      const ctx = assembleCtx({
+      const assembly = assembleCtx({
         runId: run.runId,
         post,
         isCancelled: () => run.cancelled,
@@ -92,6 +93,8 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
         accessToken,
         backendUrl,
       });
+      dispose = () => assembly.dispose();
+      const ctx = assembly.ctx;
       const script = compileScript(code);
       const value = await script(ctx);
       ctx.checkCancel(); // a cancel that landed before the terminal message wins
@@ -120,6 +123,10 @@ export function createWorkerBus(post: (msg: FromWorker) => void): WorkerBus {
           : {}),
       };
       finish(run, { type: "error", runId: run.runId, error });
+    } finally {
+      // §9/§10 rule 5: raster handles the script left open are freed here, so a
+      // long-lived worker does not accumulate wasm memory across runs.
+      dispose?.();
     }
   };
 

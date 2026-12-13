@@ -50,6 +50,19 @@ interface CogBytes {
   bytes: number; // for the memory budget
 }
 
+/** An open in-memory COG. Wraps a wasm GeoTiffReader; the runner disposes it at
+ *  run end even if the script forgets (ctx-api §9), and `dispose()` frees it
+ *  early. */
+interface RasterHandle {
+  readonly width: number;
+  readonly height: number;
+  readonly bands: number;
+  readonly epsg: number | undefined;
+  readonly nodata: number | undefined;
+  readonly transform: Float64Array; // [x0, pxW, rowRot, y0, colRot, pxH]
+  dispose(): void;
+}
+
 interface RasterWindow {
   values: Float64Array; // row-major, width*height
   width: number;
@@ -117,6 +130,21 @@ interface RasterApi {
    *  `ctx.map.addLayer(name, bytes)`. Costs the whole file, so `window()` stays
    *  the default read path (ctx-api §3). */
   load(item: StacItem, opts?: { asset?: string }): Promise<CogBytes>;
+
+  /** Parse in-memory COG bytes into a handle for band reads. The wasm module
+   *  loads on first use, so this is async even though the parse itself is a
+   *  synchronous kernel call (ctx-api §3). Dispose the handle when done. */
+  open(bytes: CogBytes | ArrayBuffer): Promise<RasterHandle>;
+
+  /** One band as row-major f64 — a copy that survives the handle (ctx-api §3). */
+  readBand(handle: RasterHandle, band: number): Float64Array;
+
+  /** Min/max/mean over a band's valid pixels (NaN and nodata skipped), plus
+   *  how many were counted. Band defaults to 0. */
+  stats(
+    handle: RasterHandle,
+    band?: number,
+  ): { min: number; max: number; mean: number; valid: number };
 
   /** Encode a computed window as a COG — the bytes `ctx.map.addLayer(name,
    *  bytes)` takes (`window.transform` passes through unchanged). `values` are
@@ -314,6 +342,7 @@ export type {
   PluginResult,
   ProcessGraph,
   RasterApi,
+  RasterHandle,
   RasterWindow,
   RunApi,
   StacApi,
