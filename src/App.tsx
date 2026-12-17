@@ -13,7 +13,7 @@ import { forgetJob, isStoredJob, loadJobs, rememberJob, type StoredJob } from ".
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
-import type { MapLayer } from "./map/layers.ts";
+import type { CogLayer, LayerExtent, MapLayer } from "./map/layers.ts";
 import { layerProvenance } from "./map/layers.ts";
 import {
   ArtifactRegistry,
@@ -101,9 +101,17 @@ export default function App() {
   const backendRef = useRef<BackendConfig | null>(null);
   const [code, setCode] = useState(SAMPLE_SCRIPT);
   const [bbox, setBbox] = useState<BBox | null>(null);
+  // The settled AOI's visibility: a paint flip on the map's own line layer,
+  // never a removal — the rectangle survives hiding like a hidden layer does.
+  const [aoiVisible, setAoiVisible] = useState(true);
   const [items, setItems] = useState<StacItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [layers, setLayers] = useState<MapLayer[]>([]);
+  // layerId → what "zoom to layer" can aim at. PNGs know their bbox at
+  // registration; a COG's extent is read from its own georeferencing.
+  const [extents, setExtents] = useState<Record<string, LayerExtent>>({});
+  const [zoomRequest, setZoomRequest] = useState<{ bbox: BBox; nonce: number } | null>(null);
+  const zoomNonce = useRef(0);
   const [running, setRunning] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -180,9 +188,23 @@ export default function App() {
   /**
    * One step for every layer row: state, artifacts, the ack that resolves the
    * worker's ctx.map.addLayer promise, and the agent's layer ids.
+   *
+   * The array is the display order — first row is the topmost on the map — and
+   * rank is derived from it, never stored. New layers land at the top of their
+   * own tier; COGs always tier above PNGs (MapboxOverlay, interleaved: false).
    */
   function registerLayer(layer: MapLayer): void {
-    setLayers((prev) => [...prev, layer]);
+    setLayers((prev) => {
+      if (layer.kind === "cog") return [layer, ...prev];
+      const firstPng = prev.findIndex((candidate) => candidate.kind === "png");
+      if (firstPng === -1) return [...prev, layer];
+      return [...prev.slice(0, firstPng), layer, ...prev.slice(firstPng)];
+    });
+    if (layer.kind === "png") {
+      setExtents((prev) => ({ ...prev, [layer.id]: layer.bbox }));
+    } else {
+      void resolveCogExtent(layer);
+    }
     artifactsRef.current.addLayer(layer);
     workerRef.current?.layerAdded(layer.runId, layer.requestId, layer.id);
     agentRunRef.current?.layerIds.push(layer.id);
@@ -338,6 +360,7 @@ export default function App() {
             bytes: msg.payload.bytes,
             item: msg.item,
             opacity: 1,
+            visible: true,
             runId: msg.runId,
           };
           registerLayer(layer);
@@ -365,6 +388,7 @@ export default function App() {
           bytes: msg.payload.png,
           item: msg.item,
           opacity: 1,
+          visible: true,
           runId: msg.runId,
         };
         registerLayer(layer);
@@ -466,6 +490,101 @@ export default function App() {
     if (layer.kind === "png") URL.revokeObjectURL(layer.url);
     artifactsRef.current.removeLayer(layerId);
     setLayers((prev) => prev.filter((candidate) => candidate.id !== layerId));
+    // Extents leave with their layer: the record only ever mirrors the
+    // registry, and a leaked key would grow for the life of the tab.
+    setExtents((prev) => {
+      if (!(layerId in prev)) return prev;
+      const next = { ...prev };
+      delete next[layerId];
+      return next;
+    });
+  }
+
+  /** Hiding is a paint flip on the map; the registry row stays put. */
+  function toggleLayer(layerId: string): void {
+    setLayers((prev) =>
+      prev.map((layer) => (layer.id === layerId ? { ...layer, visible: !layer.visible } : layer)),
+    );
+  }
+
+  /** 0–100 in the UI, the layer's 0–1 in the registry. */
+  function setLayerOpacity(layerId: string, opacity: number): void {
+    setLayers((prev) =>
+      prev.map((layer) => (layer.id === layerId ? { ...layer, opacity } : layer)),
+    );
+  }
+
+  /**
+   * Raise/lower within the layer's own tier: the neighbouring row of the same
+   * kind is the only thing it can swap with, so the tier boundary is immovable
+   * and this is a no-op when the layer is already at it.
+   */
+  function moveLayer(layerId: string, direction: "up" | "down"): void {
+    setLayers((prev) => {
+      const index = prev.findIndex((layer) => layer.id === layerId);
+      const layer = prev[index];
+      if (layer === undefined) return prev;
+      const step = direction === "up" ? -1 : 1;
+      let target = index + step;
+      while (target >= 0 && target < prev.length && prev[target].kind !== layer.kind) {
+        target += step;
+      }
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      next[index] = prev[target];
+      next[target] = layer;
+      return next;
+    });
+  }
+
+  /**
+   * A COG's extent is read from its own georeferencing — lazily, on the main
+   * thread, only when such a layer arrives, so a PNG-only session never loads
+   * @cogeotiff/core. The bytes are already in memory, so this is parsing, not
+   * fetching. A file that will not parse falls back to the provenance Item's
+   * bbox, then to "none"; either way the row's zoom button settles once.
+   */
+  async function resolveCogExtent(layer: CogLayer): Promise<void> {
+    let extent: LayerExtent = "none";
+    try {
+      const { Tiff } = await import("@cogeotiff/core");
+      const bytes = layer.bytes;
+      const tiff = await Tiff.create({
+        url: new URL("memory://cog"),
+        metadata: { size: bytes.byteLength },
+        fetch: async (offset: number, length?: number) =>
+          bytes.slice(offset, offset + (length ?? bytes.byteLength - offset)) as ArrayBuffer,
+      });
+      const image = tiff.images[0];
+      const bbox = image?.bbox;
+      if (image === undefined || bbox === undefined) throw new Error("no image bbox");
+      // The image's bbox is in its own CRS, and fitBounds only speaks degrees.
+      // Web Mercator converts with plain arithmetic; other projected systems
+      // (a S2 tile's UTM, usually) fall back to the provenance Item's bbox,
+      // which is already WGS84 and covers the same ground.
+      if (image.epsg === 4326) {
+        extent = [bbox[0], bbox[1], bbox[2], bbox[3]];
+      } else if (image.epsg === 3857) {
+        extent = [
+          (bbox[0] / 6378137) * (180 / Math.PI),
+          ((2 * Math.atan(Math.exp(bbox[1] / 6378137)) - Math.PI / 2) * 180) / Math.PI,
+          (bbox[2] / 6378137) * (180 / Math.PI),
+          ((2 * Math.atan(Math.exp(bbox[3] / 6378137)) - Math.PI / 2) * 180) / Math.PI,
+        ];
+      } else {
+        extent = layer.item?.bbox ?? "none";
+      }
+    } catch {
+      extent = layer.item?.bbox ?? "none";
+    }
+    setExtents((prev) => ({ ...prev, [layer.id]: extent }));
+  }
+
+  function zoomToLayer(layerId: string): void {
+    const extent = extents[layerId];
+    if (typeof extent === "string") return;
+    zoomNonce.current += 1;
+    setZoomRequest({ bbox: extent, nonce: zoomNonce.current });
   }
 
   return (
@@ -562,7 +681,16 @@ export default function App() {
               onSelect={(id) => setSelectedItemId(id)}
               onDownload={() => exportArtifact(artifactsRef.current.currentSearch())}
             />
-            <LayerPanel layers={layers} onDownload={exportLayer} onRemove={removeLayer} />
+            <LayerPanel
+              layers={layers}
+              onDownload={exportLayer}
+              onRemove={removeLayer}
+              onToggle={toggleLayer}
+              onOpacity={setLayerOpacity}
+              onMove={moveLayer}
+              extents={extents}
+              onZoom={zoomToLayer}
+            />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel
               backend={backend}
@@ -604,6 +732,27 @@ export default function App() {
               Draw AOI
             </label>
             <label>
+              <input
+                type="checkbox"
+                data-testid="show-aoi"
+                checked={aoiVisible}
+                onChange={(event) => setAoiVisible(event.target.checked)}
+              />{" "}
+              Show AOI
+            </label>
+            <button
+              type="button"
+              className="quiet"
+              data-testid="clear-aoi"
+              disabled={bbox === null}
+              onClick={() => {
+                bboxRef.current = null; // runScript reads the ref, not the state
+                setBbox(null);
+              }}
+            >
+              Clear AOI
+            </button>
+            <label>
               Basemap
               <select
                 data-testid="basemap"
@@ -632,7 +781,15 @@ export default function App() {
               {basemapById(basemap).warning}
             </p>
           )}
-          <MapView basemap={basemap} drawing={drawing} onBbox={handleBbox} layers={layers} />
+          <MapView
+            basemap={basemap}
+            drawing={drawing}
+            onBbox={handleBbox}
+            bbox={bbox}
+            aoiVisible={aoiVisible}
+            layers={layers}
+            zoomRequest={zoomRequest}
+          />
         </div>
       </div>
     </main>

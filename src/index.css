@@ -157,6 +157,10 @@ header {
   flex-direction: column;
   gap: 0.5rem;
   min-height: 0;
+  /* A grid item's automatic minimum is its content's: the map toolbar is wider
+     than a phone column, and without this it widens the page instead of
+     scrolling inside its own line. */
+  min-width: 0;
 }
 
 .map {
@@ -167,15 +171,26 @@ header {
   overflow: hidden;
 }
 
+/* One line, scrolled sideways when the column is narrower than the controls.
+   A phone column is, and wrapping there costs the map its share of the 60vh
+   row; labels never split mid-phrase, and a focused control scrolls into view. */
 .map-toolbar {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   font-size: 0.8125rem;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.map-toolbar label,
+.map-toolbar button {
+  white-space: nowrap;
 }
 
 .map-toolbar code {
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .editor {
@@ -435,6 +450,49 @@ header {
 
 .row.layer {
   flex-wrap: wrap;
+}
+
+/* Controls are always visible, never hover-only: the panel is the only place
+   a layer can be hidden, re-ranked or faded, and hiding the affordance behind
+   a hover hides the feature itself. */
+.row-controls {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.row-controls input[type="range"] {
+  flex: 1;
+  min-width: 6rem;
+  accent-color: var(--accent);
+}
+
+.eye {
+  flex: none;
+  padding: 0 0.25rem;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.eye[aria-pressed="true"] {
+  color: inherit;
+}
+
+/* A hidden layer is dimmed, not removed: it is still in the registry and on
+   the map, it just paints nothing. */
+.row.layer.layer-hidden .row-title,
+.row.layer.layer-hidden .row-meta {
+  color: var(--muted);
+  opacity: 0.55;
+}
+
+.tier-divider {
+  border-top: 1px dashed var(--border);
+  margin: 0.3rem 0;
 }
 
 .row.layer .row-meta {

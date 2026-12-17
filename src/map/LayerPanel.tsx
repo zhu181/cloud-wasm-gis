@@ -1,6 +1,6 @@
-import type { MapLayer } from "./layers.ts";
+import type { LayerExtent, MapLayer } from "./layers.ts";
 import { ARTIFACT_KIND_META, type ArtifactKind } from "./artifacts.ts";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Panel } from "../shell/Panel.tsx";
 
 interface ExportButtonProps {
@@ -49,9 +49,26 @@ export interface LayerPanelProps {
   layers: MapLayer[];
   onDownload(layerId: string, kind: ArtifactKind): void;
   onRemove(layerId: string): void;
+  onToggle(layerId: string): void;
+  /** 0–100 from the slider; the registry keeps the layer's 0–1. */
+  onOpacity(layerId: string, opacity: number): void;
+  /** "up" is towards the top of the list, i.e. towards the viewer on the map. */
+  onMove(layerId: string, direction: "up" | "down"): void;
+  /** layerId → what zoom can aim at; absent while the extent is being read. */
+  extents: Record<string, LayerExtent>;
+  onZoom(layerId: string): void;
 }
 
-export function LayerPanel({ layers, onDownload, onRemove }: LayerPanelProps) {
+export function LayerPanel({
+  layers,
+  onDownload,
+  onRemove,
+  onToggle,
+  onOpacity,
+  onMove,
+  extents,
+  onZoom,
+}: LayerPanelProps) {
   return (
     <Panel title="Layers" count={layers.length} testId="layer-panel">
       {layers.length === 0 ? (
@@ -64,66 +81,151 @@ export function LayerPanel({ layers, onDownload, onRemove }: LayerPanelProps) {
             const label = meta.label;
             const whyId = `why-${layer.id}-${meta.extension}`;
             const itemWhyId = `why-${layer.id}-json`;
+            const extent = extents[layer.id];
+            const zoomWhyId = `zoom-why-${layer.id}`;
+            // Absent = still resolving; "none" = nothing will ever arrive.
+            const zoomBlocked =
+              extent === undefined
+                ? "This layer's extent is still being read."
+                : extent === "none"
+                  ? "Neither the layer nor its provenance Item carries an extent."
+                  : undefined;
+            // Rank is the index within the layer's own tier, not the raw
+            // index: the tier boundary between COGs and PNGs is immovable.
+            const sameKind = layers.filter((candidate) => candidate.kind === layer.kind);
+            const rank = sameKind.indexOf(layer);
             return (
-              <li
-                className="row layer"
-                key={layer.id}
-                data-testid="layer-item"
-                data-name={layer.name}
-                data-kind={layer.kind}
-              >
-                <span className="row-title">{layer.name}</span>
-                <span className="row-meta">
-                  <span
-                    className={`badge badge-${layer.provenance}`}
-                    data-provenance={layer.provenance}
-                  >
-                    {layer.provenance}
+              // One key on the fragment: a map row can render a divider <li>
+              // before its own <li>, and both belong to the same layer.
+              <Fragment key={layer.id}>
+                {layer.kind === "png" && rank === 0 && sameKind.length !== layers.length ? (
+                  <li className="tier-divider" key="tier-divider" aria-hidden="true" />
+                ) : null}
+                <li
+                  className={`row layer${layer.visible ? "" : " layer-hidden"}`}
+                  key={layer.id}
+                  data-testid="layer-item"
+                  data-name={layer.name}
+                  data-kind={layer.kind}
+                  data-provenance={layer.provenance}
+                >
+                  <span className="row-title">
+                    <button
+                      type="button"
+                      className="eye"
+                      data-testid="toggle-layer"
+                      aria-pressed={layer.visible}
+                      aria-label={`${layer.visible ? "Hide" : "Show"} ${layer.name}`}
+                      title={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+                      onClick={() => onToggle(layer.id)}
+                    >
+                      {layer.visible ? "◉" : "○"}
+                    </button>
+                    {layer.name}
                   </span>
-                  <span className="row-actions">
-                    <ExportButton
-                      testId={`download-${layer.kind}`}
-                      buttonLabel={label}
-                      ariaLabel={`Download ${layer.name} as ${label}`}
-                      title={`Download the layer's own ${label} bytes`}
-                      explanation={
-                        empty
-                          ? {
-                              id: whyId,
-                              text: `No encoded ${label} bytes were retained for this layer.`,
-                            }
-                          : undefined
-                      }
-                      onClick={() => onDownload(layer.id, layer.kind)}
-                    />
-                    <ExportButton
-                      testId="download-stac-item"
-                      buttonLabel="STAC"
-                      ariaLabel={`Download ${layer.name}'s provenance STAC Item`}
-                      title="Download the provenance STAC Item as JSON"
-                      explanation={
-                        layer.item === undefined
-                          ? {
-                              id: itemWhyId,
-                              text: "This layer arrived without a provenance STAC Item.",
-                            }
-                          : undefined
-                      }
-                      onClick={() => onDownload(layer.id, "stac-item")}
+                  <span className="row-meta">
+                    <span
+                      className={`badge badge-${layer.provenance}`}
+                      data-provenance={layer.provenance}
+                    >
+                      {layer.provenance}
+                    </span>
+                    <span className="row-actions">
+                      <ExportButton
+                        testId={`download-${layer.kind}`}
+                        buttonLabel={label}
+                        ariaLabel={`Download ${layer.name} as ${label}`}
+                        title={`Download the layer's own ${label} bytes`}
+                        explanation={
+                          empty
+                            ? {
+                                id: whyId,
+                                text: `No encoded ${label} bytes were retained for this layer.`,
+                              }
+                            : undefined
+                        }
+                        onClick={() => onDownload(layer.id, layer.kind)}
+                      />
+                      <ExportButton
+                        testId="download-stac-item"
+                        buttonLabel="STAC"
+                        ariaLabel={`Download ${layer.name}'s provenance STAC Item`}
+                        title="Download the provenance STAC Item as JSON"
+                        explanation={
+                          layer.item === undefined
+                            ? {
+                                id: itemWhyId,
+                                text: "This layer arrived without a provenance STAC Item.",
+                              }
+                            : undefined
+                        }
+                        onClick={() => onDownload(layer.id, "stac-item")}
+                      />
+                      <button
+                        type="button"
+                        className="quiet"
+                        data-testid="remove-layer"
+                        aria-label={`Remove ${layer.name}`}
+                        onClick={() => onRemove(layer.id)}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                    <code>{layer.id.slice(0, 8)}</code>
+                  </span>
+                  <span className="row-controls">
+                    <button
+                      type="button"
+                      className="quiet"
+                      data-testid="raise-layer"
+                      aria-label={`Move ${layer.name} up`}
+                      title={`Move ${layer.name} up`}
+                      disabled={rank === 0}
+                      onClick={() => onMove(layer.id, "up")}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="quiet"
+                      data-testid="lower-layer"
+                      aria-label={`Move ${layer.name} down`}
+                      title={`Move ${layer.name} down`}
+                      disabled={rank === sameKind.length - 1}
+                      onClick={() => onMove(layer.id, "down")}
+                    >
+                      ↓
+                    </button>
+                    <input
+                      type="range"
+                      data-testid="layer-opacity"
+                      aria-label={`Opacity of ${layer.name}`}
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(layer.opacity * 100)}
+                      onChange={(event) => onOpacity(layer.id, Number(event.target.value) / 100)}
                     />
                     <button
                       type="button"
                       className="quiet"
-                      data-testid="remove-layer"
-                      aria-label={`Remove ${layer.name}`}
-                      onClick={() => onRemove(layer.id)}
+                      data-testid="zoom-layer"
+                      aria-label={`Zoom to ${layer.name}`}
+                      aria-describedby={zoomBlocked === undefined ? undefined : zoomWhyId}
+                      title={zoomBlocked ?? `Zoom the map to ${layer.name}`}
+                      disabled={zoomBlocked !== undefined}
+                      onClick={() => onZoom(layer.id)}
                     >
-                      Remove
+                      Zoom
                     </button>
+                    {zoomBlocked === undefined ? null : (
+                      <span className="sr-only" id={zoomWhyId}>
+                        {zoomBlocked}
+                      </span>
+                    )}
                   </span>
-                  <code>{layer.id.slice(0, 8)}</code>
-                </span>
-              </li>
+                </li>
+              </Fragment>
             );
           })}
         </ul>

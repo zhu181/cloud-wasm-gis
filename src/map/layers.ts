@@ -7,6 +7,12 @@ import type { BBox, StacItem } from "../worker/protocol.ts";
 
 export type LayerProvenance = "stac" | "local" | "plugin" | "openeo";
 
+/**
+ * What "zoom to layer" can aim at: the layer's own extent, or "none" once
+ * every source of one (the file, the provenance Item) has failed.
+ */
+export type LayerExtent = [number, number, number, number] | "none";
+
 interface MapLayerBase {
   /** Worker-side layer request id — the `layerAdded` ack key. */
   requestId: string;
@@ -15,6 +21,8 @@ interface MapLayerBase {
   name: string;
   provenance: LayerProvenance;
   opacity: number;
+  /** A paint flip, never a removal: bytes, rank and export buttons all survive. */
+  visible: boolean;
   runId: string;
   /** The provenance Item the layer arrived with (ADR-0005); retained for export. */
   item?: StacItem;

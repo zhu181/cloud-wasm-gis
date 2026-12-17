@@ -27,14 +27,18 @@ export async function createCogOverlay(map: MapLibreMap): Promise<CogRenderTarge
 
   // COGLayer needs a stable input object per layer id: a new ArrayBuffer
   // reference restarts the layer's tile loading, and the registry never mutates
-  // a layer's bytes in place.
+  // a layer's bytes in place. Opacity and visibility are props for the same
+  // reason — re-adding a layer for a paint change would reload the tiles.
+  // deck.gl paints later entries on top and the registry is top-first, so the
+  // order is reversed here.
   const deckLayers = (layers: readonly CogLayer[]) =>
-    layers.map(
+    [...layers].reverse().map(
       (layer) =>
         new COGLayer({
           id: `cog-${layer.id}`,
           source: layer.bytes,
           opacity: layer.opacity,
+          visible: layer.visible,
           pickable: false,
         }),
     );

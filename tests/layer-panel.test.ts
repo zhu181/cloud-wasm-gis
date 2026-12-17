@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
 import { LayerPanel, StacResults } from "../src/map/LayerPanel.tsx";
-import type { PngLayer } from "../src/map/layers.ts";
+import type { LayerExtent, PngLayer } from "../src/map/layers.ts";
 import type { StacItem } from "../src/worker/protocol.ts";
 
 function stacItem(): StacItem {
@@ -30,6 +30,7 @@ function pngLayer(overrides: Partial<PngLayer> = {}): PngLayer {
     name: "NDVI",
     provenance: "local",
     opacity: 1,
+    visible: true,
     runId: "run-1",
     url: "blob:png",
     bbox: [-1, -1, 1, 1],
@@ -45,13 +46,101 @@ function documentFor(markup: string): Document {
   return window.document as unknown as Document;
 }
 
-function renderLayers(layer: PngLayer): Document {
+function renderLayers(layer: PngLayer, extents: Record<string, LayerExtent> = {}): Document {
   return documentFor(
     renderToStaticMarkup(
-      createElement(LayerPanel, { layers: [layer], onDownload: () => {}, onRemove: () => {} }),
+      createElement(LayerPanel, {
+        layers: [layer],
+        onDownload: () => {},
+        onRemove: () => {},
+        onToggle: () => {},
+        onOpacity: () => {},
+        onMove: () => {},
+        extents,
+        onZoom: () => {},
+      }),
     ),
   );
 }
+
+describe("layer row controls", () => {
+  test("a hidden layer is dimmed and its eye button reads Show", () => {
+    const layer = pngLayer({ visible: false });
+    const document = renderLayers(layer);
+    const eye = document.querySelector('[data-testid="toggle-layer"]') as HTMLButtonElement;
+
+    expect(eye.getAttribute("aria-pressed")).toBe("false");
+    expect(eye.getAttribute("aria-label")).toBe("Show NDVI");
+    expect(document.querySelector(".row.layer")?.className).toContain("layer-hidden");
+  });
+
+  test("a visible layer's eye button reads Hide and is pressed", () => {
+    const document = renderLayers(pngLayer());
+    const eye = document.querySelector('[data-testid="toggle-layer"]') as HTMLButtonElement;
+
+    expect(eye.getAttribute("aria-pressed")).toBe("true");
+    expect(eye.getAttribute("aria-label")).toBe("Hide NDVI");
+  });
+
+  test("a lone layer of its kind cannot move up or down", () => {
+    const document = renderLayers(pngLayer());
+    const raise = document.querySelector('[data-testid="raise-layer"]') as HTMLButtonElement;
+    const lower = document.querySelector('[data-testid="lower-layer"]') as HTMLButtonElement;
+
+    expect(raise.disabled).toBe(true);
+    expect(lower.disabled).toBe(true);
+    expect(raise.getAttribute("aria-label")).toBe("Move NDVI up");
+  });
+
+  test("the opacity slider mirrors the layer's opacity in 0–100 terms", () => {
+    const document = renderLayers(pngLayer({ opacity: 0.5 }));
+    const slider = document.querySelector('[data-testid="layer-opacity"]') as HTMLInputElement;
+
+    expect(slider.value).toBe("50");
+    expect(slider.min).toBe("0");
+    expect(slider.max).toBe("100");
+    expect(slider.step).toBe("5");
+    expect(slider.getAttribute("aria-label")).toBe("Opacity of NDVI");
+  });
+
+  test("the row carries its provenance", () => {
+    const document = renderLayers(pngLayer({ provenance: "stac" }));
+    const row = document.querySelector('[data-testid="layer-item"]') as HTMLElement;
+
+    expect(row.getAttribute("data-provenance")).toBe("stac");
+  });
+
+  test("a layer with an extent has zoom enabled", () => {
+    const layer = pngLayer();
+    const document = renderLayers(layer, { [layer.id]: layer.bbox });
+    const zoom = document.querySelector('[data-testid="zoom-layer"]') as HTMLButtonElement;
+
+    expect(zoom.disabled).toBe(false);
+    expect(zoom.getAttribute("aria-describedby")).toBeNull();
+    expect(zoom.getAttribute("aria-label")).toBe("Zoom to NDVI");
+  });
+
+  test("a layer with no resolvable extent disables zoom, with its reason", () => {
+    const layer = pngLayer();
+    const document = renderLayers(layer, { [layer.id]: "none" });
+    const zoom = document.querySelector('[data-testid="zoom-layer"]') as HTMLButtonElement;
+    const whyId = `zoom-why-${layer.id}`;
+
+    expect(zoom.disabled).toBe(true);
+    expect(zoom.getAttribute("aria-describedby")).toBe(whyId);
+    expect(document.getElementById(whyId)?.textContent).toBe(
+      "Neither the layer nor its provenance Item carries an extent.",
+    );
+  });
+
+  test("an extent still being read disables zoom with a waiting reason", () => {
+    const document = renderLayers(pngLayer());
+    const zoom = document.querySelector('[data-testid="zoom-layer"]') as HTMLButtonElement;
+
+    expect(zoom.disabled).toBe(true);
+    expect(zoom.getAttribute("title")).toBe("This layer's extent is still being read.");
+  });
+});
 
 describe("layer export buttons", () => {
   test("an empty raster is disabled and points at its accessible explanation", () => {
