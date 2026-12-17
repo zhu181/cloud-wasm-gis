@@ -27,6 +27,8 @@ export interface ActiveRun {
   cancelled: boolean;
   /** layerRequestId → resolver for the pending ctx.map.addLayer promise. */
   layerAcks: Map<string, (layerId: string) => void>;
+  /** fitRequestId → resolver for the pending ctx.map.fit promise. */
+  fitAcks: Map<string, () => void>;
 }
 
 /** ADR-0005 normalisation of a run's final output into a result item. */
@@ -104,6 +106,9 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
         registerLayerAck: (layerRequestId, resolve) => {
           run.layerAcks.set(layerRequestId, resolve);
         },
+        registerFitAck: (fitRequestId, resolve) => {
+          run.fitAcks.set(fitRequestId, resolve);
+        },
         plugins,
         accessToken,
         backendUrl,
@@ -180,7 +185,12 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
             });
             break;
           }
-          const run: ActiveRun = { runId: msg.runId, cancelled: false, layerAcks: new Map() };
+          const run: ActiveRun = {
+            runId: msg.runId,
+            cancelled: false,
+            layerAcks: new Map(),
+            fitAcks: new Map(),
+          };
           active = run;
           void runScript(run, msg.code);
           break;
@@ -193,6 +203,14 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
           if (resolve) {
             active?.layerAcks.delete(msg.layerRequestId);
             resolve(msg.layerId);
+          }
+          break;
+        }
+        case "fitDone": {
+          const resolve = active?.fitAcks.get(msg.fitRequestId);
+          if (resolve) {
+            active?.fitAcks.delete(msg.fitRequestId);
+            resolve();
           }
           break;
         }

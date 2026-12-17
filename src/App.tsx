@@ -111,8 +111,17 @@ export default function App() {
   // layerId → what "zoom to layer" can aim at. PNGs know their bbox at
   // registration; a COG's extent is read from its own georeferencing.
   const [extents, setExtents] = useState<Record<string, LayerExtent>>({});
-  const [zoomRequest, setZoomRequest] = useState<{ bbox: BBox; nonce: number } | null>(null);
+  const [zoomRequest, setZoomRequest] = useState<{
+    bbox: BBox;
+    nonce: number;
+    padding?: number;
+    maxZoom?: number;
+    requestId?: string;
+  } | null>(null);
   const zoomNonce = useRef(0);
+  // fitRequestId → the run that asked for it, so MapView's report of the move
+  // can be acked to that run (worker-protocol §2 `fitDone`).
+  const fitAcksRef = useRef(new Map<string, string>());
   const [running, setRunning] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -395,6 +404,20 @@ export default function App() {
         registerLayer(layer);
         break;
       }
+      case "fit": {
+        // A script's ctx.map.fit goes through the same seam as "zoom to layer",
+        // tagged so MapView can report the move once the camera has arrived.
+        fitAcksRef.current.set(msg.fitRequestId, msg.runId);
+        zoomNonce.current += 1;
+        setZoomRequest({
+          bbox: msg.bbox,
+          nonce: zoomNonce.current,
+          requestId: msg.fitRequestId,
+          ...(msg.padding !== undefined ? { padding: msg.padding } : {}),
+          ...(msg.maxZoom !== undefined ? { maxZoom: msg.maxZoom } : {}),
+        });
+        break;
+      }
       case "result":
         resolveAgentRun({
           status: "ok",
@@ -594,6 +617,14 @@ export default function App() {
     if (typeof extent === "string") return;
     zoomNonce.current += 1;
     setZoomRequest({ bbox: extent, nonce: zoomNonce.current });
+  }
+
+  /** MapView has moved the camera for a script's fit: the run may continue. */
+  function handleFitted(fitRequestId: string): void {
+    const runId = fitAcksRef.current.get(fitRequestId);
+    if (runId === undefined) return;
+    fitAcksRef.current.delete(fitRequestId);
+    workerRef.current?.fitDone(runId, fitRequestId);
   }
 
   return (
@@ -809,6 +840,7 @@ export default function App() {
             aoiVisible={aoiVisible}
             layers={layers}
             zoomRequest={zoomRequest}
+            onFitted={handleFitted}
           />
         </div>
       </div>

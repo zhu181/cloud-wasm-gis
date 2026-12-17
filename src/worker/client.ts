@@ -1,7 +1,7 @@
 // Main-thread side of the worker boundary (docs/worker-protocol.md §1–§2):
 // one long-lived worker, every message collected+transferred via
 // collectBuffers, run ids minted here, `layerAdded` acks sent after the map
-// mounts a layer.
+// mounts a layer and `fitDone` acks sent after the map has moved.
 //
 // This layer also owns worker death: a WASI plugin is one synchronous call, so
 // a hung plugin can only be stopped by terminating the worker. Main synthesises
@@ -42,6 +42,8 @@ export interface WorkerClient {
   cancel(runId: string): void;
   /** Acknowledges a mounted layer (the worker's addLayer promise resolves). */
   layerAdded(runId: string, layerRequestId: string, layerId: string): void;
+  /** Acknowledges a moved viewport (the worker's ctx.map.fit promise resolves). */
+  fitDone(runId: string, fitRequestId: string): void;
   /** Seeds a (re)spawned worker: the token and the optional backend URL.
    *  Both are replayed from main's memory after a worker replacement. */
   init(config: { accessToken: string | null; backendUrl: string | null }): void;
@@ -168,6 +170,9 @@ export function createWorkerClient(
     },
     layerAdded(runId, layerRequestId, layerId) {
       send(current, { type: "layerAdded", runId, layerRequestId, layerId });
+    },
+    fitDone(runId, fitRequestId) {
+      send(current, { type: "fitDone", runId, fitRequestId });
     },
     init({ accessToken: token, backendUrl: proxy }) {
       accessToken = token;

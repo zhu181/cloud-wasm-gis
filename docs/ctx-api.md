@@ -188,6 +188,11 @@ interface MapApi {
   addLayer(name: string, cog: ArrayBuffer, opts?: {
     bbox?: BBox; opacity?: number; item?: StacItem;
   }): Promise<string>;
+
+  /** Fits the map to a WGS84 box — the script's own output, or the AOI it read.
+   *  Resolves once the main thread has moved the map (worker-protocol §2), so
+   *  an `await` is ordered with the next statement. */
+  fit(bbox: BBox, opts?: { padding?: number; maxZoom?: number }): Promise<void>;
 }
 ```
 
@@ -213,8 +218,13 @@ interface MapApi {
   the buffer in its transfer list — before `layerAdded` acks, not when the promise resolves — and the worker does
   not clone it. Drawing the same bytes twice is `INVALID_INPUT` ("these bytes were already handed to addLayer;
   load them again") — load the asset again for a second layer.
+- `fit` is the script's half of the Layers panel's "Zoom to layer" (#47): the same `fitBounds` call and the same
+  defaults, `padding` 48 px and `maxZoom` 14. It moves the viewport and nothing else — no layer, source or item
+  is touched — so a human may pan away from the box immediately afterwards. The promise resolves once the map
+  has actually moved (worker-protocol §2), which is what makes `await ctx.map.fit(box)` after an `addLayer`
+  show the layer the run just produced.
 
-**Status (M2 slice 3): both `addLayer` paths are implemented.** `src/worker/runner/map.ts` prunes values into a
+**Status (M2 slice 3): both `addLayer` paths and `fit` are implemented.** `src/worker/runner/map.ts` prunes values into a
 PNG (`renderPng`) or wraps bytes as a `cog` payload; `src/map/render.ts` lazily loads `@deck.gl/mapbox` +
 `@developmentseed/deck.gl-geotiff` on the first COG layer (never in the first paint) and mounts one
 `MapboxOverlay` over MapLibre. `ctx.raster.load` exists only in its whole-file `{ asset }` form — its

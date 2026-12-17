@@ -97,7 +97,10 @@ export type ToWorker =
   | { type: "run"; runId: RunId; code: string }
   | { type: "plugin"; name: string; wasm: ArrayBuffer } // upload; transferred, kept for the worker's lifetime
   | { type: "cancel"; runId: RunId }
-  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string };
+  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string }
+  // Sent after the map has actually moved, not when main receives `fit`: the
+  // script's await is meant to be ordered with the next statement.
+  | { type: "fitDone"; runId: RunId; fitRequestId: string };
 
 /** Worker → main. */
 export type FromWorker =
@@ -123,6 +126,16 @@ export type FromWorker =
       style?: unknown;
     }
   | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number }
+  | {
+      // ctx.map.fit: a viewport change, so nothing crosses but numbers and the
+      // padding/maxZoom the script chose (ctx-api §3b).
+      type: "fit";
+      runId: RunId;
+      fitRequestId: string;
+      bbox: BBox;
+      padding?: number;
+      maxZoom?: number;
+    }
   | { type: "error"; runId: RunId; error: ErrorPayload };
 
 /**

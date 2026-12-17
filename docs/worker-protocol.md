@@ -75,7 +75,8 @@ export type ToWorker =
   | { type: "run"; runId: RunId; code: string }
   | { type: "plugin"; name: string; wasm: ArrayBuffer }   // upload, transferred, kept per worker
   | { type: "cancel"; runId: RunId }
-  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string };
+  | { type: "layerAdded"; runId: RunId; layerRequestId: string; layerId: string }
+  | { type: "fitDone"; runId: RunId; fitRequestId: string };   // sent after the map moved, not on receipt
 
 /** Worker → main. */
 export type FromWorker =
@@ -84,6 +85,7 @@ export type FromWorker =
   | { type: "progress"; runId: RunId; fraction: number; label?: string }
   | { type: "log"; runId: RunId; level: "debug" | "info" | "warn" | "error"; message: string; data?: unknown }
   | { type: "layer"; runId: RunId; layerRequestId: string; payload: LayerPayload; item: StacItem; name: string; style?: unknown }
+  | { type: "fit"; runId: RunId; fitRequestId: string; bbox: BBox; padding?: number; maxZoom?: number }
   | { type: "result"; runId: RunId; item: StacItem; stdout: string[]; durationMs: number }
   | { type: "error"; runId: RunId; error: ErrorPayload };
 ```
@@ -112,10 +114,12 @@ Semantics, per message:
 | `plugin` | Uploads one `.wasm` for `ctx.plugin.run`, as `{ name, wasm }`. The buffer is transferred; the worker keeps it for its lifetime and drops it on restart, so main re-sends every upload (from its own copy) in the handshake after a respawn. |
 | `cancel` | Cooperative for scripts (`ctx.checkCancel()` per ctx-api §7): the worker sets the cancel flag, and the run terminates via the normal paths — a `result` if it finished first, otherwise `error { code: "CANCELED" }`. Layers already acked stay on the map. For plugins (WASI `_start` is synchronous) the runner escalates to `worker.terminate()`; see *Worker death* below. |
 | `layerAdded` | The ack for a `layer` request; see §3. |
+| `fitDone` | The ack for a `fit` request; the promise stays pending until it arrives (see the `fit` row). |
 | `pluginStarted` | Sent immediately before a plugin's `_start`. `_start` is one synchronous call that no message can interrupt, so this is main's only chance to arm a wall-clock watchdog (`PLUGIN_BUDGET_MS`, default 30 s). It also marks the run as `pluginRunning`, which is what makes `cancel` escalate. |
 | `progress` | `fraction` ∈ [0,1]; already throttled to 10 Hz inside `log.ts` (ctx-api §9). No streaming frames beyond this; backpressure is not needed at v1 scale because runs are serial and the channel is main→UI only. |
 | `log` | `data`, if present, is normalised to JSON-safe values before posting: `ArrayBuffer`, typed arrays and `DataView` become plain number arrays, so log data is never transferred or detached, and anything still not structured-cloneable falls back to a JSON string. |
 | `layer` | A `ctx.map.addLayer(...)` call. `layerRequestId` correlates the ack. The worker **keeps the promise pending** until `layerAdded` arrives (or the run ends). |
+| `fit` | A `ctx.map.fit(...)` call: a viewport change, so only numbers cross. `fitRequestId` correlates the ack, and the worker **keeps the promise pending** until `fitDone` arrives (or the run ends). Absent `padding`/`maxZoom` mean the ctx-api §3b defaults (48 px, 14). The viewport is main's: a human who pans away mid-run is not fought, and the ack reports the move that happened, not a guarantee that the camera stays there. |
 | `result` | Terminal success. `item` is the ADR-0005 normalisation of the run's final output; `stdout` is the merged tool/stdout array for the console pane. |
 | `error` | Terminal failure. Exactly one of `result`/`error` arrives per `runId`; after either, the run is over and the next `run` is accepted. |
 
