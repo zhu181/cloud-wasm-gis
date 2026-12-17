@@ -226,13 +226,15 @@ test.describe("artifacts", () => {
     const rows = page.locator('[data-testid="layer-item"][data-kind="cog"]');
     await expect(rows).toHaveCount(2);
     const source = Buffer.from(COG_BASE64, "base64");
-    for (let index = 0; index < 2; index++) {
-      const row = rows.nth(index);
+    // Rows are listed top-first, so the bottom row is the layer the script added
+    // first: read them bottom-first and the exports stay in the order they ran.
+    for (const [index, cog] of cogs.entries()) {
+      const row = rows.nth(cogs.length - 1 - index);
       const [download] = await Promise.all([
         page.waitForEvent("download"),
         row.getByTestId("download-cog").click(),
       ]);
-      expect(download.suggestedFilename()).toBe(`${cogs[index]?.name}.tif`);
+      expect(download.suggestedFilename()).toBe(`${cog.name}.tif`);
       expect((await downloadBytes(download)).equals(source)).toBe(true);
     }
 
