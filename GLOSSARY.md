@@ -28,6 +28,10 @@ _Avoid_: scratch dir, temp dir, sandbox
 A layer's position within its tier (COGs above PNGs, because deck's `MapboxOverlay` is not interleaved), derived from the registry order — the first row is the topmost — and never stored on the layer itself.
 _Avoid_: z-index, order (unqualified), priority
 
+**Reference**:
+An external specification or provider page the page relies on, linked from the header's References popover and listed in the README's `## References` — the two lists are kept byte-identical.
+_Avoid_: link, citation, bibliography
+
 **Run**:
 One execution of a script in the worker, from start to settle or cancel — from the Run button, the Explorer, a Job resume, or an **Agent tool**; the transport does not change what a Run is.
 _Avoid_: job, task, session

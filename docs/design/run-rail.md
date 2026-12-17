@@ -52,9 +52,6 @@ Secondary, same theme:
   `#fff`) — tokens exist (`:root`) and components bypass them, so nothing can be retuned in one place.
 - **No `@media` query in the entire stylesheet.** At 768px the left column keeps `minmax(22rem, 34%)` and the map
   gets ~400px; at 375px the grid overflows horizontally.
-- **The header milestones strip hides its own content** (`display: none` on `.detail` and `.status`), leaving a row
-  of bare ids — `M1 M2 M3` with no labels.
-
 ## 2. The design: promote the console to a Run rail
 
 Fixed order in the left column, top to bottom — the editor, the action, the result, then everything browsable:
@@ -157,15 +154,13 @@ The app is a desktop tool, but "open it on a tablet and show someone" is how it 
 Editor and rail stack above the panels; the map takes the bottom 60vh; the vertical splitter has nothing left to
 resize and is hidden (its `aria-label` and keyboard support stay for wide screens).
 
-### 2.5 Two small corrections in the same pass
+### 2.5 One small correction in the same pass
 
 - **Explorer errors go next to the field that owns them.** Today one `<p role="alert">` sits below the whole form
   (`src/shell/Explorer.tsx`), so "The start date is after the end date" is not adjacent to either date input. Add
   `aria-describedby` on the offending input, keep the form-level alert for the AOI case, and focus the first invalid
   field on submit. Silent clamping (`numberIn`) also gets fixed: write the clamped value back so the user sees
   `Cloud ≤ %` become `100`, not a different search than the one they typed.
-- **Milestones say what they are.** Either label each id (`M1 Catalogue`) or drop the strip; hiding `.detail` and
-  `.status` while keeping the strip is the one outcome nobody wants. Status is a word (`done` / `next`), not a dot.
 
 ## 3. Why not a reskin
 
@@ -210,3 +205,18 @@ status node, so splitting them would have landed a bar with no sentence or a sen
 `6eac982`, **5** as `8e4e9ef` (inline errors, visible clamping) and `a6fea6e` (milestone labels); the review pass
 that finished them (bounded panel area, dead splitter at the breakpoint, scoped touch targets, errors that clear)
 is the `fix(...)` commit on `integration/23-run-rail` that last touched this line.
+
+## The header
+
+The header is the title, one proposition sentence, and a right-aligned link row: **GitHub**, **API** and a
+**References** popover (a `<details>`, closed by default). The milestone chips are gone — labelled or not, a row of
+`M1 M2 M3` said nothing the README's "What works" section cannot say in full, and the header now carries the page's
+only outbound links besides the login panel.
+
+- The proposition is `Sentinel-2 → COG → NDVI, in your browser. No backend, no API key.` The leading `bbox →` went
+  with the chips: the reader draws the box, so listing it first read as an unannounced step.
+- `References` holds the README's nine links in its three groups (specs, data, software), byte-identical to
+  `README.md`'s `## References`. Closed by default, so the links stay out of the a11y tree and out of unscoped
+  listitem counts.
+- `tests/header.spec.ts` owns the shape: exact hrefs, `target="_blank" rel="noreferrer"`, closed until clicked, and
+  no horizontal overflow at 375px with the popover open or closed.
