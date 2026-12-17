@@ -8,10 +8,11 @@ WebAssembly, and renders the result on the GPU — no backend, no API key.
 [Open the live page](https://gis.zhu12345.us.ci/) · [Source](https://github.com/zhu181/cloud-wasm-gis) ·
 [API](https://github.com/zhu181/cloud-wasm-gis/blob/main/docs/ctx-api.md) · [References](#references)
 
-![Star chain: NDVI over a drawn AOI](docs/images/star-chain.png)
+![Star chain: NDVI over a drawn AOI](docs/images/star-chain.jpg)
 
-*1440×900 viewport, captured at commit `540fca6`: the star chain finished — an NDVI window painted
-over the AOI box drawn on the map, the run rail reporting 8 scenes and one layer.*
+*1440×900 viewport, captured at commit `f417d94`: the star chain finished — an NDVI window painted
+over the AOI box drawn on the map, the run rail reporting 8 scenes and one layer, and the header's
+proposition with its GitHub · API · References row.*
 
 ## What it does
 
