@@ -25,7 +25,7 @@ The in-memory filesystem root a tool or plugin sees; inputs are mounted by filen
 _Avoid_: scratch dir, temp dir, sandbox
 
 **Rank**:
-A layer's position within its tier (COGs above PNGs, per **MapboxOverlay** with `interleaved: false`), derived from the registry order — the first row is the topmost — and never stored on the layer itself.
+A layer's position within its tier (COGs above PNGs, because deck's `MapboxOverlay` is not interleaved), derived from the registry order — the first row is the topmost — and never stored on the layer itself.
 _Avoid_: z-index, order (unqualified), priority
 
 **Run**:
@@ -33,11 +33,11 @@ One execution of a script in the worker, from start to settle or cancel — from
 _Avoid_: job, task, session
 
 **AOI**:
-The rectangle the user drags on the map, in WGS84 degrees — the input every search, clip and openEO job takes (ADR-0015), replaced by the next drag and by nothing else. Distinct from a **BBox**, which is the value: an AOI is what the user drew.
+The rectangle the user drags on the map, in WGS84 degrees — the input every search, clip and openEO job takes (ADR-0015), replaced by the next drag or by **Clear AOI** and by nothing else: it outlives a basemap switch and a new Run. Distinct from a bbox, which is the value: an AOI is what the user drew.
 _Avoid_: bbox, region, extent, footprint
 
 **AOI overlay**:
-The drawn rectangle itself — the MapLibre line layer on the map, as opposed to the **AOI** as a value or the **BBox** the run receives.
+The drawn rectangle itself — the MapLibre line layer on the map, as opposed to the **AOI** as a value or the bbox the run receives.
 _Avoid_: bbox layer, draft (the draft is only the in-flight drag)
 
 **Artifact**:
