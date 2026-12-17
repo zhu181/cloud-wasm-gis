@@ -218,13 +218,19 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= B
     }));
     expect(toolbar.scroll, `the toolbar needs a sideways swipe at ${width}px`).toBe(toolbar.client);
 
-    // The compaction shrinks the labels; it must not undo the row's overflow
-    // fallback, the column's permission to shrink, or the page's own width.
+    // The compaction shrinks the labels and lets the readout take a line of its
+    // own; it must not undo the row's overflow fallback, the column's
+    // permission to shrink, or the page's own width.
     const fallback = await page.locator(".map-toolbar").evaluate((element) => {
       const style = getComputedStyle(element);
       return { wrap: style.flexWrap, overflow: style.overflowX };
     });
-    expect(fallback).toEqual({ wrap: "nowrap", overflow: "auto" });
+    expect(fallback).toEqual({ wrap: "wrap", overflow: "auto" });
+
+    // The numbers stay on one unbroken line: they are the only statement of the
+    // box, so a value split across two lines is unreadable.
+    const readoutBox = await readout.boundingBox();
+    expect(readoutBox?.height ?? 0).toBeLessThan(24);
     const minWidth = await page
       .locator(".right")
       .evaluate((element) => getComputedStyle(element).minWidth);

@@ -753,15 +753,18 @@ button.quiet:disabled {
     min-height: 44px;
   }
 
-  /* The phone toolbar is one row in a 335px column, and a control off the
+  /* The phone toolbar shares a 335px column with the map, and a control off the
      right edge is a control nobody uses. The phrases shorten to their verb —
      the full phrase stays the control's accessible name — the gap and the type
-     step down, the checkbox loses the margin a form control is born with, and
-     the readout keeps every digit by wrapping over two lines instead of
-     pushing the Basemap select out of the row. The sideways scroll above stays
-     as the fallback for a longer label later. */
+     step down, and the checkbox loses the margin a form control is born with.
+     The box's four numbers are the widest thing in the row and the only place
+     they are stated, so rather than clip the basemap's name or break the
+     numbers mid-value, the row wraps and the readout takes a line of its own.
+     The sideways scroll above stays as the fallback for anything that still
+     refuses to fit. */
   .map-toolbar {
-    gap: 0.125rem;
+    flex-wrap: wrap;
+    gap: 0.125rem 0.5rem;
     font-size: 0.75rem;
   }
 
@@ -785,16 +788,8 @@ button.quiet:disabled {
     padding: 0.35rem 0.6rem;
   }
 
-  /* The chosen basemap's name is also the list's own label when the select is
-     opened, and the tiles say it on the map; the box's four numbers are stated
-     nowhere else, so the readout keeps its width and the select gives way. */
-  .map-toolbar select {
-    max-width: 4.5rem;
-  }
-
   .map-toolbar code {
-    max-width: 6rem;
-    flex: 0 0 auto;
-    white-space: normal;
+    flex: 0 0 100%;
+    white-space: nowrap;
   }
 }
