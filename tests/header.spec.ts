@@ -5,7 +5,7 @@ import { collectErrors } from "./helpers/console.ts";
  * The header is the page's only outbound surface besides the login panel
  * (issue #53): the title, one proposition sentence, and GitHub / API /
  * References. The nine reference URLs are the README's `## References` list
- * byte for byte, so a link that drifts from the README fails here.
+ * byte for byte; `tests/references.test.ts` is what fails when the two drift.
  *
  * The popover is a closed `<details>`: closed keeps its links out of the
  * a11y tree (and out of the unscoped listitem counts other specs may take),
