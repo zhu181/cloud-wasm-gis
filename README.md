@@ -2,6 +2,7 @@
 
 A single browser page that turns a bbox into a Sentinel-2 scene, runs geospatial work in
 WebAssembly, and renders the result on the GPU — no backend, no API key.
+
 ![deploy](https://github.com/zhu181/cloud-wasm-gis/actions/workflows/deploy.yml/badge.svg?branch=main)
 
 [Open the live page](https://gis.zhu12345.us.ci/) · [Source](https://github.com/zhu181/cloud-wasm-gis) ·
@@ -44,8 +45,9 @@ is the same chain under Playwright; it prints the run→layer duration on every 
 the acceptance doc — measured, not gated, while the only available link is 18× short of the reference
 network: [ADR-0012](docs/adr/0012-budget-is-measured-not-gated.md)).
 
-**M2 — two local wasm surfaces.** `ctx.run` exposes the five curated geolibre-wasm tools
-(`listTools`, `tool`, `rasterCalculator`), loaded lazily so the first page view pays nothing.
+**M2 — two local wasm surfaces.** `ctx.run` exposes an allowlist of five geolibre-wasm tools
+behind `listTools`, `tool` and `rasterCalculator`, loaded lazily so the first page view pays
+nothing.
 `ctx.plugin` runs a wasm32-wasip1 module you drop in with "Add .wasm", mounting `/work`, returning
 exit code, stdout and output files as assets on a `processed_by: "plugin"` STAC Item; a plugin that
 never returns is killed by replacing the worker (30 s budget) while layers already acked stay on the
