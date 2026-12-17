@@ -7,7 +7,7 @@ import * as maplibregl from "maplibre-gl";
 // "Worker failed to load". Let Vite bundle the worker and pin its URL.
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BBox } from "../worker/protocol.ts";
 import type { CogLayer, MapLayer, PngLayer } from "./layers.ts";
 import type { CogRenderTarget } from "./render.ts";
@@ -97,6 +97,20 @@ export function MapView({
     onBboxRef.current = onBbox;
   }, [drawing, onBbox]);
 
+  /**
+   * The style has been parsed, so sources and layers can be added. False until
+   * then: every overlay effect below waits for it instead of for `load`.
+   */
+  const [styleReady, setStyleReady] = useState(false);
+  // The overlays are created inside a map event handler, which runs outside
+  // render, so the state they must reproduce is read through refs.
+  const bboxRef = useRef(bbox);
+  const aoiVisibleRef = useRef(aoiVisible);
+  useEffect(() => {
+    bboxRef.current = bbox;
+    aoiVisibleRef.current = aoiVisible;
+  }, [bbox, aoiVisible]);
+
   // Read through a ref: the fit effect below must not re-run (and re-fit) just
   // because App re-rendered with a fresh callback.
   const onFittedRef = useRef(onFitted);
@@ -140,28 +154,41 @@ export function MapView({
       Math.max(a.lat, b.lat),
     ];
 
-    map.on("load", () => {
-      map.addSource(DRAFT_SOURCE, {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-      map.addLayer({
-        id: DRAFT_SOURCE,
-        type: "line",
-        source: DRAFT_SOURCE,
-        paint: { "line-color": "#f59e0b", "line-width": 2, "line-dasharray": [2, 1] },
-      });
-      map.addSource(AOI_SOURCE, {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-      map.addLayer({
-        id: AOI_SOURCE,
-        type: "line",
-        source: AOI_SOURCE,
-        paint: { "line-color": "#f59e0b", "line-width": 2 },
-      });
-      draft(null);
+    // `load` waits for Map.loaded(), which asks every tile manager: with a
+    // basemap whose tiles never arrive — offline, a blocked AMap, a CI runner
+    // with no egress — it never fires, and the AOI would have no source to draw
+    // into. `style.load` fires once the style is parsed, tiles or no tiles,
+    // which is all these overlays need.
+    let cancelled = false;
+    map.on("style.load", () => {
+      if (map.getSource(AOI_SOURCE) === undefined) {
+        map.addSource(DRAFT_SOURCE, {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+        map.addLayer({
+          id: DRAFT_SOURCE,
+          type: "line",
+          source: DRAFT_SOURCE,
+          paint: { "line-color": "#f59e0b", "line-width": 2, "line-dasharray": [2, 1] },
+        });
+        map.addSource(AOI_SOURCE, {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: [] },
+        });
+        map.addLayer({
+          id: AOI_SOURCE,
+          type: "line",
+          source: AOI_SOURCE,
+          paint: { "line-color": "#f59e0b", "line-width": 2 },
+        });
+        draft(null);
+      }
+      // A box drawn before the style finished is already in the state: replay
+      // it now, or the readout would be the only sign the drag happened.
+      setRectangle(AOI_SOURCE, bboxRef.current);
+      map.setLayoutProperty(AOI_SOURCE, "visibility", aoiVisibleRef.current ? "visible" : "none");
+      if (!cancelled) setStyleReady(true);
     });
 
     map.on("mousedown", (event: MapMouseEvent) => {
@@ -197,6 +224,7 @@ export function MapView({
     document.addEventListener("keydown", cancelDrag);
 
     return () => {
+      cancelled = true;
       document.removeEventListener("keydown", cancelDrag);
       delete (container as HTMLDivElement & { __map?: MapLibreMap }).__map;
       mapRef.current = null;
@@ -215,21 +243,18 @@ export function MapView({
 
   // The settled AOI is a property of the bbox state, not of the draw gesture:
   // this also covers Clear (null) and the Show AOI checkbox (visibility flip,
-  // the ADR-0013 idiom — never a re-add). The source is created in the load
-  // handler, so wait for that rather than isStyleLoaded(): tiles may still be
-  // loading when the state changes, and "load" only ever fires once.
+  // the ADR-0013 idiom — never a re-add). `styleReady` is what says the source
+  // exists: the style handler above replays the state it created, and this
+  // effect takes over from there.
   useEffect(() => {
+    if (!styleReady) return;
     const map = mapRef.current;
     if (map === null) return;
-    const apply = () => {
-      const source = map.getSource(AOI_SOURCE) as maplibregl.GeoJSONSource | undefined;
-      if (source === undefined) return;
-      void source.setData(rectangleData(bbox));
-      map.setLayoutProperty(AOI_SOURCE, "visibility", aoiVisible ? "visible" : "none");
-    };
-    if (map.getSource(AOI_SOURCE) !== undefined) apply();
-    else map.once("load", apply);
-  }, [bbox, aoiVisible]);
+    const source = map.getSource(AOI_SOURCE) as maplibregl.GeoJSONSource | undefined;
+    if (source === undefined) return;
+    void source.setData(rectangleData(bbox));
+    map.setLayoutProperty(AOI_SOURCE, "visibility", aoiVisible ? "visible" : "none");
+  }, [bbox, aoiVisible, styleReady]);
 
   // "Zoom to layer" and ctx.map.fit move the viewport and nothing else.
   useEffect(() => {
@@ -332,9 +357,12 @@ export function MapView({
       }
     };
 
-    if (map.isStyleLoaded()) apply();
-    else map.once("load", apply);
-  }, [layers]);
+    // Same trap as the AOI: `isStyleLoaded()` and `load` both wait for the
+    // basemap's tiles, so a layer arriving while they are pending would be
+    // queued behind a `load` that may never come.
+    if (!styleReady) return;
+    apply();
+  }, [layers, styleReady]);
 
   // Switching a basemap is a visibility flip over a style that already carries
   // every basemap, so overlays and the drawing state survive it.
@@ -351,9 +379,9 @@ export function MapView({
         );
       }
     };
-    if (map.isStyleLoaded()) apply();
-    else map.once("load", apply);
-  }, [basemap]);
+    if (!styleReady) return;
+    apply();
+  }, [basemap, styleReady]);
 
   // COG layers go to deck.gl (map/render.ts): the file carries its own
   // georeferencing, so there is nothing to place — the layer reprojects on the
