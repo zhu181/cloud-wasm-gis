@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
 import { LayerPanel, StacResults } from "../src/map/LayerPanel.tsx";
-import type { PngLayer } from "../src/map/layers.ts";
+import type { LayerExtent, PngLayer } from "../src/map/layers.ts";
 import type { StacItem } from "../src/worker/protocol.ts";
 
 function stacItem(): StacItem {
@@ -46,7 +46,7 @@ function documentFor(markup: string): Document {
   return window.document as unknown as Document;
 }
 
-function renderLayers(layer: PngLayer): Document {
+function renderLayers(layer: PngLayer, extents: Record<string, LayerExtent> = {}): Document {
   return documentFor(
     renderToStaticMarkup(
       createElement(LayerPanel, {
@@ -56,6 +56,8 @@ function renderLayers(layer: PngLayer): Document {
         onToggle: () => {},
         onOpacity: () => {},
         onMove: () => {},
+        extents,
+        onZoom: () => {},
       }),
     ),
   );
@@ -106,6 +108,37 @@ describe("layer row controls", () => {
     const row = document.querySelector('[data-testid="layer-item"]') as HTMLElement;
 
     expect(row.getAttribute("data-provenance")).toBe("stac");
+  });
+
+  test("a layer with an extent has zoom enabled", () => {
+    const layer = pngLayer();
+    const document = renderLayers(layer, { [layer.id]: layer.bbox });
+    const zoom = document.querySelector('[data-testid="zoom-layer"]') as HTMLButtonElement;
+
+    expect(zoom.disabled).toBe(false);
+    expect(zoom.getAttribute("aria-describedby")).toBeNull();
+    expect(zoom.getAttribute("aria-label")).toBe("Zoom to NDVI");
+  });
+
+  test("a layer with no resolvable extent disables zoom, with its reason", () => {
+    const layer = pngLayer();
+    const document = renderLayers(layer, { [layer.id]: "none" });
+    const zoom = document.querySelector('[data-testid="zoom-layer"]') as HTMLButtonElement;
+    const whyId = `zoom-why-${layer.id}`;
+
+    expect(zoom.disabled).toBe(true);
+    expect(zoom.getAttribute("aria-describedby")).toBe(whyId);
+    expect(document.getElementById(whyId)?.textContent).toBe(
+      "Neither the layer nor its provenance Item carries an extent.",
+    );
+  });
+
+  test("an extent still being read disables zoom with a waiting reason", () => {
+    const document = renderLayers(pngLayer());
+    const zoom = document.querySelector('[data-testid="zoom-layer"]') as HTMLButtonElement;
+
+    expect(zoom.disabled).toBe(true);
+    expect(zoom.getAttribute("title")).toBe("This layer's extent is still being read.");
   });
 });
 

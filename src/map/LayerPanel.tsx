@@ -1,4 +1,4 @@
-import type { MapLayer } from "./layers.ts";
+import type { LayerExtent, MapLayer } from "./layers.ts";
 import { ARTIFACT_KIND_META, type ArtifactKind } from "./artifacts.ts";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Panel } from "../shell/Panel.tsx";
@@ -54,6 +54,9 @@ export interface LayerPanelProps {
   onOpacity(layerId: string, opacity: number): void;
   /** "up" is towards the top of the list, i.e. towards the viewer on the map. */
   onMove(layerId: string, direction: "up" | "down"): void;
+  /** layerId → what zoom can aim at; absent while the extent is being read. */
+  extents: Record<string, LayerExtent>;
+  onZoom(layerId: string): void;
 }
 
 export function LayerPanel({
@@ -63,6 +66,8 @@ export function LayerPanel({
   onToggle,
   onOpacity,
   onMove,
+  extents,
+  onZoom,
 }: LayerPanelProps) {
   return (
     <Panel title="Layers" count={layers.length} testId="layer-panel">
@@ -76,6 +81,15 @@ export function LayerPanel({
             const label = meta.label;
             const whyId = `why-${layer.id}-${meta.extension}`;
             const itemWhyId = `why-${layer.id}-json`;
+            const extent = extents[layer.id];
+            const zoomWhyId = `zoom-why-${layer.id}`;
+            // Absent = still resolving; "none" = nothing will ever arrive.
+            const zoomBlocked =
+              extent === undefined
+                ? "This layer's extent is still being read."
+                : extent === "none"
+                  ? "Neither the layer nor its provenance Item carries an extent."
+                  : undefined;
             // Rank is the index within the layer's own tier, not the raw
             // index: the tier boundary between COGs and PNGs is immovable.
             const sameKind = layers.filter((candidate) => candidate.kind === layer.kind);
@@ -192,6 +206,23 @@ export function LayerPanel({
                       value={Math.round(layer.opacity * 100)}
                       onChange={(event) => onOpacity(layer.id, Number(event.target.value) / 100)}
                     />
+                    <button
+                      type="button"
+                      className="quiet"
+                      data-testid="zoom-layer"
+                      aria-label={`Zoom to ${layer.name}`}
+                      aria-describedby={zoomBlocked === undefined ? undefined : zoomWhyId}
+                      title={zoomBlocked ?? `Zoom the map to ${layer.name}`}
+                      disabled={zoomBlocked !== undefined}
+                      onClick={() => onZoom(layer.id)}
+                    >
+                      Zoom
+                    </button>
+                    {zoomBlocked === undefined ? null : (
+                      <span className="sr-only" id={zoomWhyId}>
+                        {zoomBlocked}
+                      </span>
+                    )}
                   </span>
                 </li>
               </Fragment>

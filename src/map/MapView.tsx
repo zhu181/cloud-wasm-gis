@@ -54,9 +54,23 @@ export interface MapViewProps {
   bbox: BBox | null;
   aoiVisible: boolean;
   layers: MapLayer[];
+  /**
+   * A "zoom to layer" click, identified by a nonce so two clicks on the same
+   * bbox still re-zoom. UI-only: a viewport change, no map state and no part
+   * of the worker protocol.
+   */
+  zoomRequest: { bbox: BBox; nonce: number } | null;
 }
 
-export function MapView({ basemap, drawing, onBbox, bbox, aoiVisible, layers }: MapViewProps) {
+export function MapView({
+  basemap,
+  drawing,
+  onBbox,
+  bbox,
+  aoiVisible,
+  layers,
+  zoomRequest,
+}: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   /** deck.gl overlay for COG layers: created on first use, replaced never. */
@@ -198,6 +212,14 @@ export function MapView({ basemap, drawing, onBbox, bbox, aoiVisible, layers }: 
     if (map.getSource(AOI_SOURCE) !== undefined) apply();
     else map.once("load", apply);
   }, [bbox, aoiVisible]);
+
+  // "Zoom to layer" moves the viewport and nothing else.
+  useEffect(() => {
+    if (zoomRequest === null) return;
+    const map = mapRef.current;
+    if (map === null) return;
+    map.fitBounds(zoomRequest.bbox, { padding: 48, maxZoom: 14 });
+  }, [zoomRequest]);
 
   // Draw mode disables panning so a drag draws a box instead of moving the map.
   useEffect(() => {

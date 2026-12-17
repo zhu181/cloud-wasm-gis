@@ -159,6 +159,58 @@ test("row controls: hide, opacity and rank on the COG and PNG tiers", async ({ p
   await pngRow.getByTestId("layer-opacity").fill("45");
   await expect(pngRow.getByTestId("layer-opacity")).toHaveValue("45");
 
+  // Zoom to layer is UI-only: the viewport moves, the map gains no sources.
+  const center = () =>
+    page.evaluate(() => {
+      const map = (
+        document.querySelector('[data-testid="map"]') as HTMLDivElement & {
+          __map?: { getCenter(): { lng: number; lat: number }; getZoom(): number };
+        }
+      ).__map;
+      if (map === undefined) throw new Error("no __map seam");
+      return { lng: map.getCenter().lng, lat: map.getCenter().lat, zoom: map.getZoom() };
+    });
+  const before = await center();
+  // The COG's extent is read from its own georeferencing.
+  const cogZoom = rows.nth(0).getByTestId("zoom-layer");
+  await expect(cogZoom).toBeEnabled({ timeout: 60_000 });
+  await cogZoom.click();
+  await page.waitForFunction(
+    (prev) => {
+      const map = (
+        document.querySelector('[data-testid="map"]') as HTMLDivElement & {
+          __map?: { getCenter(): { lng: number; lat: number } };
+        }
+      ).__map;
+      return (
+        map !== undefined && (map.getCenter().lng !== prev.lng || map.getCenter().lat !== prev.lat)
+      );
+    },
+    before,
+    { timeout: 15_000 },
+  );
+  const cogCenter = await center();
+  // The viewport moved; a scene's extent can be near the drawn AOI, so the
+  // zoom level may not rise — the move itself is what "zoom to layer" claims.
+  expect(cogCenter).not.toEqual(before);
+  // The PNG's zoom aims at its registration bbox (the drawn AOI), a different
+  // frame from the scene's extent — what matters is that the viewport moves.
+  await pngRow.getByTestId("zoom-layer").click();
+  await page.waitForFunction(
+    (prev) => {
+      const map = (
+        document.querySelector('[data-testid="map"]') as HTMLDivElement & {
+          __map?: { getCenter(): { lng: number; lat: number } };
+        }
+      ).__map;
+      return (
+        map !== undefined && (map.getCenter().lng !== prev.lng || map.getCenter().lat !== prev.lat)
+      );
+    },
+    cogCenter,
+    { timeout: 15_000 },
+  );
+
   await expect(page.getByTestId("run-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

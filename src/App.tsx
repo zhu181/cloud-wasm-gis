@@ -13,7 +13,7 @@ import { forgetJob, isStoredJob, loadJobs, rememberJob, type StoredJob } from ".
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
-import type { MapLayer } from "./map/layers.ts";
+import type { CogLayer, LayerExtent, MapLayer } from "./map/layers.ts";
 import { layerProvenance } from "./map/layers.ts";
 import {
   ArtifactRegistry,
@@ -107,6 +107,11 @@ export default function App() {
   const [items, setItems] = useState<StacItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [layers, setLayers] = useState<MapLayer[]>([]);
+  // layerId → what "zoom to layer" can aim at. PNGs know their bbox at
+  // registration; a COG's extent is read from its own georeferencing.
+  const [extents, setExtents] = useState<Record<string, LayerExtent>>({});
+  const [zoomRequest, setZoomRequest] = useState<{ bbox: BBox; nonce: number } | null>(null);
+  const zoomNonce = useRef(0);
   const [running, setRunning] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -195,6 +200,11 @@ export default function App() {
       if (firstPng === -1) return [...prev, layer];
       return [...prev.slice(0, firstPng), layer, ...prev.slice(firstPng)];
     });
+    if (layer.kind === "png") {
+      setExtents((prev) => ({ ...prev, [layer.id]: layer.bbox }));
+    } else {
+      void resolveCogExtent(layer);
+    }
     artifactsRef.current.addLayer(layer);
     workerRef.current?.layerAdded(layer.runId, layer.requestId, layer.id);
     agentRunRef.current?.layerIds.push(layer.id);
@@ -519,6 +529,56 @@ export default function App() {
     });
   }
 
+  /**
+   * A COG's extent is read from its own georeferencing — lazily, on the main
+   * thread, only when such a layer arrives, so a PNG-only session never loads
+   * @cogeotiff/core. The bytes are already in memory, so this is parsing, not
+   * fetching. A file that will not parse falls back to the provenance Item's
+   * bbox, then to "none"; either way the row's zoom button settles once.
+   */
+  async function resolveCogExtent(layer: CogLayer): Promise<void> {
+    let extent: LayerExtent = "none";
+    try {
+      const { Tiff } = await import("@cogeotiff/core");
+      const bytes = layer.bytes;
+      const tiff = await Tiff.create({
+        url: new URL("memory://cog"),
+        metadata: { size: bytes.byteLength },
+        fetch: async (offset: number, length?: number) =>
+          bytes.slice(offset, offset + (length ?? bytes.byteLength - offset)) as ArrayBuffer,
+      });
+      const image = tiff.images[0];
+      const bbox = image?.bbox;
+      if (image === undefined || bbox === undefined) throw new Error("no image bbox");
+      // The image's bbox is in its own CRS, and fitBounds only speaks degrees.
+      // Web Mercator converts with plain arithmetic; other projected systems
+      // (a S2 tile's UTM, usually) fall back to the provenance Item's bbox,
+      // which is already WGS84 and covers the same ground.
+      if (image.epsg === 4326) {
+        extent = [bbox[0], bbox[1], bbox[2], bbox[3]];
+      } else if (image.epsg === 3857) {
+        extent = [
+          (bbox[0] / 6378137) * (180 / Math.PI),
+          ((2 * Math.atan(Math.exp(bbox[1] / 6378137)) - Math.PI / 2) * 180) / Math.PI,
+          (bbox[2] / 6378137) * (180 / Math.PI),
+          ((2 * Math.atan(Math.exp(bbox[3] / 6378137)) - Math.PI / 2) * 180) / Math.PI,
+        ];
+      } else {
+        extent = layer.item?.bbox ?? "none";
+      }
+    } catch {
+      extent = layer.item?.bbox ?? "none";
+    }
+    setExtents((prev) => ({ ...prev, [layer.id]: extent }));
+  }
+
+  function zoomToLayer(layerId: string): void {
+    const extent = extents[layerId];
+    if (typeof extent === "string") return;
+    zoomNonce.current += 1;
+    setZoomRequest({ bbox: extent, nonce: zoomNonce.current });
+  }
+
   return (
     <main className="app">
       <header>
@@ -620,6 +680,8 @@ export default function App() {
               onToggle={toggleLayer}
               onOpacity={setLayerOpacity}
               onMove={moveLayer}
+              extents={extents}
+              onZoom={zoomToLayer}
             />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel
@@ -718,6 +780,7 @@ export default function App() {
             bbox={bbox}
             aoiVisible={aoiVisible}
             layers={layers}
+            zoomRequest={zoomRequest}
           />
         </div>
       </div>
