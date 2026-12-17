@@ -16,15 +16,47 @@ import { BASEMAPS, basemapStyle, type BasemapId } from "./basemaps.ts";
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const DRAFT_SOURCE = "bbox-draft";
+/** The settled AOI. The draft stays a separate dashed layer: MapLibre's
+ *  line-dasharray is not data-driven, so one layer cannot be both. */
+const AOI_SOURCE = "bbox-aoi";
+
+/** One rectangle as a GeoJSON FeatureCollection, or an empty one for null. */
+function rectangleData(rect: BBox | null): GeoJSON.FeatureCollection {
+  if (rect === null) return { type: "FeatureCollection", features: [] };
+  return {
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        properties: {},
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [rect[0], rect[1]],
+              [rect[2], rect[1]],
+              [rect[2], rect[3]],
+              [rect[0], rect[3]],
+              [rect[0], rect[1]],
+            ],
+          ],
+        },
+      },
+    ],
+  };
+}
 
 export interface MapViewProps {
   basemap: BasemapId;
   drawing: boolean;
   onBbox(bbox: BBox): void;
+  /** The settled AOI, kept drawn after mouseup (issue #45). */
+  bbox: BBox | null;
+  aoiVisible: boolean;
   layers: MapLayer[];
 }
 
-export function MapView({ basemap, drawing, onBbox, layers }: MapViewProps) {
+export function MapView({ basemap, drawing, onBbox, bbox, aoiVisible, layers }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   /** deck.gl overlay for COG layers: created on first use, replaced never. */
@@ -54,35 +86,13 @@ export function MapView({ basemap, drawing, onBbox, layers }: MapViewProps) {
 
     let start: { lng: number; lat: number } | null = null;
 
-    const draft = (bbox: BBox | null) => {
-      const source = map.getSource(DRAFT_SOURCE) as maplibregl.GeoJSONSource | undefined;
+    const setRectangle = (sourceId: string, rect: BBox | null) => {
+      const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
       if (source === undefined) return;
-      void source.setData(
-        bbox === null
-          ? { type: "FeatureCollection", features: [] }
-          : {
-              type: "FeatureCollection",
-              features: [
-                {
-                  type: "Feature",
-                  properties: {},
-                  geometry: {
-                    type: "Polygon",
-                    coordinates: [
-                      [
-                        [bbox[0], bbox[1]],
-                        [bbox[2], bbox[1]],
-                        [bbox[2], bbox[3]],
-                        [bbox[0], bbox[3]],
-                        [bbox[0], bbox[1]],
-                      ],
-                    ],
-                  },
-                },
-              ],
-            },
-      );
+      void source.setData(rectangleData(rect));
     };
+
+    const draft = (rect: BBox | null) => setRectangle(DRAFT_SOURCE, rect);
 
     const bboxBetween = (
       a: { lng: number; lat: number },
@@ -105,6 +115,16 @@ export function MapView({ basemap, drawing, onBbox, layers }: MapViewProps) {
         source: DRAFT_SOURCE,
         paint: { "line-color": "#f59e0b", "line-width": 2, "line-dasharray": [2, 1] },
       });
+      map.addSource(AOI_SOURCE, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+      map.addLayer({
+        id: AOI_SOURCE,
+        type: "line",
+        source: AOI_SOURCE,
+        paint: { "line-color": "#f59e0b", "line-width": 2 },
+      });
       draft(null);
     });
 
@@ -125,12 +145,55 @@ export function MapView({ basemap, drawing, onBbox, layers }: MapViewProps) {
       if (e - w < 1e-4 || n - s < 1e-4) return; // a click, not a drag
       onBboxRef.current(bbox);
     });
+    // The pointer left the canvas, so the drag can never finish: drop the draft
+    // instead of leaving a rectangle the user has abandoned.
+    map.on("mouseout", () => {
+      if (!drawingRef.current || start === null) return;
+      start = null;
+      draft(null);
+    });
+    // Escape abandons the in-flight drag; the settled AOI stays untouched.
+    const cancelDrag = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || start === null) return;
+      start = null;
+      draft(null);
+    };
+    document.addEventListener("keydown", cancelDrag);
 
     return () => {
+      document.removeEventListener("keydown", cancelDrag);
+      delete (container as HTMLDivElement & { __map?: MapLibreMap }).__map;
       mapRef.current = null;
       map.remove();
     };
   }, []);
+
+  // e2e seam: the AOI lives in the map's GeoJSON sources, which no DOM node
+  // exposes; park the instance on its container so tests can read them.
+  useEffect(() => {
+    const container = containerRef.current;
+    const map = mapRef.current;
+    if (container === null || map === null) return;
+    (container as HTMLDivElement & { __map?: MapLibreMap }).__map = map;
+  }, []);
+
+  // The settled AOI is a property of the bbox state, not of the draw gesture:
+  // this also covers Clear (null) and the Show AOI checkbox (visibility flip,
+  // the ADR-0013 idiom — never a re-add). The source is created in the load
+  // handler, so wait for that rather than isStyleLoaded(): tiles may still be
+  // loading when the state changes, and "load" only ever fires once.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map === null) return;
+    const apply = () => {
+      const source = map.getSource(AOI_SOURCE) as maplibregl.GeoJSONSource | undefined;
+      if (source === undefined) return;
+      void source.setData(rectangleData(bbox));
+      map.setLayoutProperty(AOI_SOURCE, "visibility", aoiVisible ? "visible" : "none");
+    };
+    if (map.getSource(AOI_SOURCE) !== undefined) apply();
+    else map.once("load", apply);
+  }, [bbox, aoiVisible]);
 
   // Draw mode disables panning so a drag draws a box instead of moving the map.
   useEffect(() => {

@@ -101,6 +101,9 @@ export default function App() {
   const backendRef = useRef<BackendConfig | null>(null);
   const [code, setCode] = useState(SAMPLE_SCRIPT);
   const [bbox, setBbox] = useState<BBox | null>(null);
+  // The settled AOI's visibility: a paint flip on the map's own line layer,
+  // never a removal — the rectangle survives hiding like a hidden layer does.
+  const [aoiVisible, setAoiVisible] = useState(true);
   const [items, setItems] = useState<StacItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [layers, setLayers] = useState<MapLayer[]>([]);
@@ -604,6 +607,27 @@ export default function App() {
               Draw AOI
             </label>
             <label>
+              <input
+                type="checkbox"
+                data-testid="show-aoi"
+                checked={aoiVisible}
+                onChange={(event) => setAoiVisible(event.target.checked)}
+              />{" "}
+              Show AOI
+            </label>
+            <button
+              type="button"
+              className="quiet"
+              data-testid="clear-aoi"
+              disabled={bbox === null}
+              onClick={() => {
+                bboxRef.current = null; // runScript reads the ref, not the state
+                setBbox(null);
+              }}
+            >
+              Clear AOI
+            </button>
+            <label>
               Basemap
               <select
                 data-testid="basemap"
@@ -632,7 +656,14 @@ export default function App() {
               {basemapById(basemap).warning}
             </p>
           )}
-          <MapView basemap={basemap} drawing={drawing} onBbox={handleBbox} layers={layers} />
+          <MapView
+            basemap={basemap}
+            drawing={drawing}
+            onBbox={handleBbox}
+            bbox={bbox}
+            aoiVisible={aoiVisible}
+            layers={layers}
+          />
         </div>
       </div>
     </main>

@@ -28,6 +28,14 @@ _Avoid_: scratch dir, temp dir, sandbox
 One execution of a script in the worker, from start to settle or cancel — from the Run button, the Explorer, a Job resume, or an **Agent tool**; the transport does not change what a Run is.
 _Avoid_: job, task, session
 
+**AOI**:
+The rectangle the user drags on the map, in WGS84 degrees — the input every search, clip and openEO job takes (ADR-0015), replaced by the next drag and by nothing else. Distinct from a **BBox**, which is the value: an AOI is what the user drew.
+_Avoid_: bbox, region, extent, footprint
+
+**AOI overlay**:
+The drawn rectangle itself — the MapLibre line layer on the map, as opposed to the **AOI** as a value or the **BBox** the run receives.
+_Avoid_: bbox layer, draft (the draft is only the in-flight drag)
+
 **Artifact**:
 A named byte product of a Run that can leave the page — a layer as rendered PNG, a layer's COG bytes, a layer's provenance STAC Item, or the STAC Items a search returned. It lives exactly as long as the thing it was made with, and nothing about it survives a reload.
 _Avoid_: file (that is what it becomes once downloaded), output, result (a Run's **result** is its terminal STAC Item)
