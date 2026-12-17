@@ -15,6 +15,8 @@ interface MapLayerBase {
   name: string;
   provenance: LayerProvenance;
   opacity: number;
+  /** A paint flip, never a removal: bytes, rank and export buttons all survive. */
+  visible: boolean;
   runId: string;
   /** The provenance Item the layer arrived with (ADR-0005); retained for export. */
   item?: StacItem;

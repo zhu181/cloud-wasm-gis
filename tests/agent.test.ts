@@ -68,6 +68,7 @@ function pngLayer(overrides: Partial<PngLayer> = {}): PngLayer {
     name: "NDVI",
     provenance: "local",
     opacity: 1,
+    visible: true,
     runId: "run-1",
     url: "blob:png",
     bbox: [-1, -1, 1, 1],

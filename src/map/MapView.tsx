@@ -65,8 +65,12 @@ export function MapView({ basemap, drawing, onBbox, bbox, aoiVisible, layers }: 
   const cogWanted = useRef<readonly CogLayer[]>([]);
   const drawingRef = useRef(drawing);
   const onBboxRef = useRef(onBbox);
-  drawingRef.current = drawing;
-  onBboxRef.current = onBbox;
+  // Refs mirror the props for the map's own event handlers; updating them in
+  // an effect keeps render pure and satisfies the refs lint rule.
+  useEffect(() => {
+    drawingRef.current = drawing;
+    onBboxRef.current = onBbox;
+  }, [drawing, onBbox]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -224,7 +228,11 @@ export function MapView({ basemap, drawing, onBbox, bbox, aoiVisible, layers }: 
           if (map.getSource(styleLayer.id) !== undefined) map.removeSource(styleLayer.id);
         }
       }
-      for (const layer of pngLayers) {
+      // Bottom-first, so the final moveLayer call leaves the registry's first
+      // PNG (the top of the list) topmost. moveLayer also carries paint-prop
+      // layers past ones added earlier, which is what keeps rank and the list
+      // in step without ever re-adding a layer.
+      for (const layer of [...pngLayers].reverse()) {
         const sourceId = `layer-${layer.id}`;
         const coords: [[number, number], [number, number], [number, number], [number, number]] = [
           [layer.bbox[0], layer.bbox[3]],
@@ -235,15 +243,20 @@ export function MapView({ basemap, drawing, onBbox, bbox, aoiVisible, layers }: 
         const source = map.getSource(sourceId) as maplibregl.ImageSource | undefined;
         if (source !== undefined) {
           source.updateImage({ url: layer.url, coordinates: coords });
-          continue;
+        } else {
+          map.addSource(sourceId, { type: "image", url: layer.url, coordinates: coords });
+          map.addLayer({
+            id: sourceId,
+            type: "raster",
+            source: sourceId,
+            paint: { "raster-opacity": layer.opacity, "raster-resampling": "nearest" },
+          });
         }
-        map.addSource(sourceId, { type: "image", url: layer.url, coordinates: coords });
-        map.addLayer({
-          id: sourceId,
-          type: "raster",
-          source: sourceId,
-          paint: { "raster-opacity": layer.opacity, "raster-resampling": "nearest" },
-        });
+        // Hide/show and opacity are paint flips on the existing layer: the
+        // image source survives untouched, so no tiles are refetched.
+        map.setLayoutProperty(sourceId, "visibility", layer.visible ? "visible" : "none");
+        map.setPaintProperty(sourceId, "raster-opacity", layer.opacity);
+        map.moveLayer(sourceId);
       }
     };
 

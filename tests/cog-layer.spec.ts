@@ -88,3 +88,77 @@ test("ctx.raster.load → ctx.map.addLayer(cog) paints a deck.gl layer", async (
   await expect(page.getByTestId("run-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("row controls: hide, opacity and rank on the COG and PNG tiers", async ({ page }) => {
+  test.setTimeout(TIMEOUT);
+  const errors = collectErrors(page);
+
+  await page.goto("/");
+
+  // Draw an AOI where the map opens, like the star chain does.
+  await page.getByTestId("draw-bbox").click();
+  const map = page.getByTestId("map");
+  const box = (await map.boundingBox()) ?? { x: 0, y: 0, width: 800, height: 600 };
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx - 80, cy - 60);
+  await page.mouse.down();
+  await page.mouse.move(cx + 80, cy + 60, { steps: 8 });
+  await page.mouse.up();
+
+  await expect(page.getByTestId("stac-result").first()).toBeVisible({ timeout: 120_000 });
+  await page.getByTestId("stac-result").first().click();
+
+  // One COG tier row, then two PNG rows from ctx.map.addLayer's MapImage path,
+  // so the divider and rank arithmetic have something on both sides.
+  await setScript(
+    page,
+    'const scenes = await ctx.stac.search({ bbox: AOI, datetime: "2024-01-01/2024-12-31", limit: 6 }); ' +
+      "const scene = scenes.items.find((item) => item.assets.scl) ?? scenes.items[0]; " +
+      'const cog = await ctx.raster.load(scene, { asset: "scl" }); ' +
+      'const cogId = await ctx.map.addLayer("SCL", cog.data); ' +
+      // Two tiny PNG tiers rows via the MapImage path, so the divider and rank
+      // arithmetic have something on both sides.
+      'const img = (name) => ctx.map.addLayer(name, { width: 2, height: 2, values: [0, 0.5, 1, 0.25] }, { bbox: AOI, palette: "gray" }); ' +
+      'const a = await img("pixel A"); ' +
+      'const b = await img("pixel B"); ' +
+      'ctx.log.info("ids " + cogId + " " + a + " " + b);',
+  );
+  await page.getByTestId("run-button").click();
+  await expect(page.locator('[data-testid="layer-item"][data-kind="png"]')).toHaveCount(2, {
+    timeout: 240_000,
+  });
+
+  const rows = page.locator('[data-testid="layer-item"]');
+  // Top of the list is the topmost on the map: the COG tier sits above the
+  // PNGs, newest first within each tier.
+  await expect(rows.nth(0)).toHaveAttribute("data-name", "SCL");
+  await expect(rows.nth(1)).toHaveAttribute("data-name", "pixel B");
+  await expect(rows.nth(2)).toHaveAttribute("data-name", "pixel A");
+  await expect(page.locator(".tier-divider")).toHaveCount(1);
+
+  // New layers arrived at the top of their tier: pixel B cannot rise further,
+  // and the COG at the top of its own tier cannot leave it either.
+  await expect(rows.nth(1).getByTestId("raise-layer")).toBeDisabled();
+  await expect(rows.nth(0).getByTestId("raise-layer")).toBeDisabled();
+
+  // Lower pixel B, within the PNG tier only.
+  await rows.nth(1).getByTestId("lower-layer").click();
+  await expect(rows.nth(2)).toHaveAttribute("data-name", "pixel B");
+  await expect(rows.nth(2).getByTestId("lower-layer")).toBeDisabled();
+
+  // Hiding is a paint flip: the row stays, the map's paint property follows.
+  const pngRow = rows.nth(0);
+  await pngRow.getByTestId("toggle-layer").click();
+  await expect(pngRow).toHaveClass(/layer-hidden/);
+  await expect(pngRow.getByTestId("toggle-layer")).toHaveAttribute("aria-pressed", "false");
+  await pngRow.getByTestId("toggle-layer").click();
+  await expect(pngRow).not.toHaveClass(/layer-hidden/);
+
+  // Opacity sticks: the slider writes the registry, MapView writes the paint.
+  await pngRow.getByTestId("layer-opacity").fill("45");
+  await expect(pngRow.getByTestId("layer-opacity")).toHaveValue("45");
+
+  await expect(page.getByTestId("run-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

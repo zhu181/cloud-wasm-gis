@@ -437,6 +437,49 @@ header {
   flex-wrap: wrap;
 }
 
+/* Controls are always visible, never hover-only: the panel is the only place
+   a layer can be hidden, re-ranked or faded, and hiding the affordance behind
+   a hover hides the feature itself. */
+.row-controls {
+  display: flex;
+  flex: 1 1 100%;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.row-controls input[type="range"] {
+  flex: 1;
+  min-width: 6rem;
+  accent-color: var(--accent);
+}
+
+.eye {
+  flex: none;
+  padding: 0 0.25rem;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.eye[aria-pressed="true"] {
+  color: inherit;
+}
+
+/* A hidden layer is dimmed, not removed: it is still in the registry and on
+   the map, it just paints nothing. */
+.row.layer.layer-hidden .row-title,
+.row.layer.layer-hidden .row-meta {
+  color: var(--muted);
+  opacity: 0.55;
+}
+
+.tier-divider {
+  border-top: 1px dashed var(--border);
+  margin: 0.3rem 0;
+}
+
 .row.layer .row-meta {
   flex-wrap: wrap;
   justify-content: flex-end;

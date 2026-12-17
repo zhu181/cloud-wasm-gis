@@ -24,6 +24,10 @@ _Avoid_: extension, addon, tool
 The in-memory filesystem root a tool or plugin sees; inputs are mounted by filename and outputs are read back from the returned `files`.
 _Avoid_: scratch dir, temp dir, sandbox
 
+**Rank**:
+A layer's position within its tier (COGs above PNGs, per **MapboxOverlay** with `interleaved: false`), derived from the registry order — the first row is the topmost — and never stored on the layer itself.
+_Avoid_: z-index, order (unqualified), priority
+
 **Run**:
 One execution of a script in the worker, from start to settle or cancel — from the Run button, the Explorer, a Job resume, or an **Agent tool**; the transport does not change what a Run is.
 _Avoid_: job, task, session
@@ -79,6 +83,10 @@ _Avoid_: demo, happy path, golden path
 **Explorer**:
 The form in the left column that turns a date range, a cloud-cover bound and the drawn AOI into a generated `ctx.stac.search` script and runs it. It has no data path of its own: what it runs is what the console shows.
 _Avoid_: browser, catalogue, wizard
+
+**Hidden layer**:
+A layer that is still in the registry and still on the map but paints nothing: hiding is a paint flip, so its bytes, rank and export buttons all survive. Distinct from a removed layer, which is gone from both.
+_Avoid_: disabled, off, deleted
 
 **Panel**:
 A collapsible section of the left column (Scenes, Layers, Plugins, Explorer, Worker, Console). Panels scroll under a fixed editor; they never push it off-screen.

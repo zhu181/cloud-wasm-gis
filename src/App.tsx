@@ -183,9 +183,18 @@ export default function App() {
   /**
    * One step for every layer row: state, artifacts, the ack that resolves the
    * worker's ctx.map.addLayer promise, and the agent's layer ids.
+   *
+   * The array is the display order — first row is the topmost on the map — and
+   * rank is derived from it, never stored. New layers land at the top of their
+   * own tier; COGs always tier above PNGs (MapboxOverlay, interleaved: false).
    */
   function registerLayer(layer: MapLayer): void {
-    setLayers((prev) => [...prev, layer]);
+    setLayers((prev) => {
+      if (layer.kind === "cog") return [layer, ...prev];
+      const firstPng = prev.findIndex((candidate) => candidate.kind === "png");
+      if (firstPng === -1) return [...prev, layer];
+      return [...prev.slice(0, firstPng), layer, ...prev.slice(firstPng)];
+    });
     artifactsRef.current.addLayer(layer);
     workerRef.current?.layerAdded(layer.runId, layer.requestId, layer.id);
     agentRunRef.current?.layerIds.push(layer.id);
@@ -341,6 +350,7 @@ export default function App() {
             bytes: msg.payload.bytes,
             item: msg.item,
             opacity: 1,
+            visible: true,
             runId: msg.runId,
           };
           registerLayer(layer);
@@ -368,6 +378,7 @@ export default function App() {
           bytes: msg.payload.png,
           item: msg.item,
           opacity: 1,
+          visible: true,
           runId: msg.runId,
         };
         registerLayer(layer);
@@ -471,6 +482,43 @@ export default function App() {
     setLayers((prev) => prev.filter((candidate) => candidate.id !== layerId));
   }
 
+  /** Hiding is a paint flip on the map; the registry row stays put. */
+  function toggleLayer(layerId: string): void {
+    setLayers((prev) =>
+      prev.map((layer) => (layer.id === layerId ? { ...layer, visible: !layer.visible } : layer)),
+    );
+  }
+
+  /** 0–100 in the UI, the layer's 0–1 in the registry. */
+  function setLayerOpacity(layerId: string, opacity: number): void {
+    setLayers((prev) =>
+      prev.map((layer) => (layer.id === layerId ? { ...layer, opacity } : layer)),
+    );
+  }
+
+  /**
+   * Raise/lower within the layer's own tier: the neighbouring row of the same
+   * kind is the only thing it can swap with, so the tier boundary is immovable
+   * and this is a no-op when the layer is already at it.
+   */
+  function moveLayer(layerId: string, direction: "up" | "down"): void {
+    setLayers((prev) => {
+      const index = prev.findIndex((layer) => layer.id === layerId);
+      const layer = prev[index];
+      if (layer === undefined) return prev;
+      const step = direction === "up" ? -1 : 1;
+      let target = index + step;
+      while (target >= 0 && target < prev.length && prev[target].kind !== layer.kind) {
+        target += step;
+      }
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      next[index] = prev[target];
+      next[target] = layer;
+      return next;
+    });
+  }
+
   return (
     <main className="app">
       <header>
@@ -565,7 +613,14 @@ export default function App() {
               onSelect={(id) => setSelectedItemId(id)}
               onDownload={() => exportArtifact(artifactsRef.current.currentSearch())}
             />
-            <LayerPanel layers={layers} onDownload={exportLayer} onRemove={removeLayer} />
+            <LayerPanel
+              layers={layers}
+              onDownload={exportLayer}
+              onRemove={removeLayer}
+              onToggle={toggleLayer}
+              onOpacity={setLayerOpacity}
+              onMove={moveLayer}
+            />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel
               backend={backend}

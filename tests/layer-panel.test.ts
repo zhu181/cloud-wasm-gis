@@ -30,6 +30,7 @@ function pngLayer(overrides: Partial<PngLayer> = {}): PngLayer {
     name: "NDVI",
     provenance: "local",
     opacity: 1,
+    visible: true,
     runId: "run-1",
     url: "blob:png",
     bbox: [-1, -1, 1, 1],
@@ -48,10 +49,65 @@ function documentFor(markup: string): Document {
 function renderLayers(layer: PngLayer): Document {
   return documentFor(
     renderToStaticMarkup(
-      createElement(LayerPanel, { layers: [layer], onDownload: () => {}, onRemove: () => {} }),
+      createElement(LayerPanel, {
+        layers: [layer],
+        onDownload: () => {},
+        onRemove: () => {},
+        onToggle: () => {},
+        onOpacity: () => {},
+        onMove: () => {},
+      }),
     ),
   );
 }
+
+describe("layer row controls", () => {
+  test("a hidden layer is dimmed and its eye button reads Show", () => {
+    const layer = pngLayer({ visible: false });
+    const document = renderLayers(layer);
+    const eye = document.querySelector('[data-testid="toggle-layer"]') as HTMLButtonElement;
+
+    expect(eye.getAttribute("aria-pressed")).toBe("false");
+    expect(eye.getAttribute("aria-label")).toBe("Show NDVI");
+    expect(document.querySelector(".row.layer")?.className).toContain("layer-hidden");
+  });
+
+  test("a visible layer's eye button reads Hide and is pressed", () => {
+    const document = renderLayers(pngLayer());
+    const eye = document.querySelector('[data-testid="toggle-layer"]') as HTMLButtonElement;
+
+    expect(eye.getAttribute("aria-pressed")).toBe("true");
+    expect(eye.getAttribute("aria-label")).toBe("Hide NDVI");
+  });
+
+  test("a lone layer of its kind cannot move up or down", () => {
+    const document = renderLayers(pngLayer());
+    const raise = document.querySelector('[data-testid="raise-layer"]') as HTMLButtonElement;
+    const lower = document.querySelector('[data-testid="lower-layer"]') as HTMLButtonElement;
+
+    expect(raise.disabled).toBe(true);
+    expect(lower.disabled).toBe(true);
+    expect(raise.getAttribute("aria-label")).toBe("Move NDVI up");
+  });
+
+  test("the opacity slider mirrors the layer's opacity in 0–100 terms", () => {
+    const document = renderLayers(pngLayer({ opacity: 0.5 }));
+    const slider = document.querySelector('[data-testid="layer-opacity"]') as HTMLInputElement;
+
+    expect(slider.value).toBe("50");
+    expect(slider.min).toBe("0");
+    expect(slider.max).toBe("100");
+    expect(slider.step).toBe("5");
+    expect(slider.getAttribute("aria-label")).toBe("Opacity of NDVI");
+  });
+
+  test("the row carries its provenance", () => {
+    const document = renderLayers(pngLayer({ provenance: "stac" }));
+    const row = document.querySelector('[data-testid="layer-item"]') as HTMLElement;
+
+    expect(row.getAttribute("data-provenance")).toBe("stac");
+  });
+});
 
 describe("layer export buttons", () => {
   test("an empty raster is disabled and points at its accessible explanation", () => {
