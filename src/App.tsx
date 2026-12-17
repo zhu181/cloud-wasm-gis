@@ -739,36 +739,43 @@ export default function App() {
               <input
                 type="checkbox"
                 data-testid="draw-bbox"
+                aria-label="Draw AOI"
                 checked={drawing}
                 onChange={(event) => setDrawing(event.target.checked)}
               />{" "}
-              Draw AOI
+              <span className="aoi-full">Draw AOI</span>
+              <span className="aoi-short">Draw</span>
             </label>
             <label>
               <input
                 type="checkbox"
                 data-testid="show-aoi"
+                aria-label="Show AOI"
                 checked={aoiVisible}
                 onChange={(event) => setAoiVisible(event.target.checked)}
               />{" "}
-              Show AOI
+              <span className="aoi-full">Show AOI</span>
+              <span className="aoi-short">Show</span>
             </label>
             <button
               type="button"
               className="quiet"
               data-testid="clear-aoi"
+              aria-label="Clear AOI"
               disabled={bbox === null}
               onClick={() => {
                 bboxRef.current = null; // runScript reads the ref, not the state
                 setBbox(null);
               }}
             >
-              Clear AOI
+              <span className="aoi-full">Clear AOI</span>
+              <span className="aoi-short">Clear</span>
             </button>
             <label>
-              Basemap
+              <span className="basemap-word">Basemap</span>
               <select
                 data-testid="basemap"
+                aria-label="Basemap"
                 value={basemap}
                 onChange={(event) => {
                   const next = event.target.value as BasemapId;

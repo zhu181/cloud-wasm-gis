@@ -190,6 +190,60 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= B
 }
 
 for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= BREAKPOINT)) {
+  test(`${width}px (${label}): the map toolbar fits its row without a sideways swipe`, async ({
+    page,
+  }) => {
+    await open(page, width, height);
+
+    // The readout is the widest thing the row holds and it only exists once a
+    // box is drawn, so the fit is measured with a real AOI in place. Drawing is
+    // a gesture on the canvas, so the map is brought into view for the drag;
+    // the toolbar is measured afterwards, where the document puts it.
+    await page.getByTestId("map").scrollIntoViewIfNeeded();
+    await page.getByTestId("draw-bbox").click();
+    const map = await box(page, '[data-testid="map"]');
+    await page.mouse.move(map.x + map.width / 2 - 40, map.y + map.height / 2 - 25);
+    await page.mouse.down();
+    await page.mouse.move(map.x + map.width / 2 + 40, map.y + map.height / 2 + 25, { steps: 8 });
+    await page.mouse.up();
+
+    const readout = page.locator(".map-toolbar code");
+    await expect(readout).toBeVisible();
+    // Every digit of the box survives the compaction: it is stated nowhere else.
+    await expect(readout).toHaveText(/^-?\d+\.\d{3}, -?\d+\.\d{3}, -?\d+\.\d{3}, -?\d+\.\d{3}$/);
+
+    const toolbar = await page.locator(".map-toolbar").evaluate((element) => ({
+      client: element.clientWidth,
+      scroll: element.scrollWidth,
+    }));
+    expect(toolbar.scroll, `the toolbar needs a sideways swipe at ${width}px`).toBe(toolbar.client);
+
+    // The compaction shrinks the labels; it must not undo the row's overflow
+    // fallback, the column's permission to shrink, or the page's own width.
+    const fallback = await page.locator(".map-toolbar").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { wrap: style.flexWrap, overflow: style.overflowX };
+    });
+    expect(fallback).toEqual({ wrap: "nowrap", overflow: "auto" });
+    const minWidth = await page
+      .locator(".right")
+      .evaluate((element) => getComputedStyle(element).minWidth);
+    expect(minWidth, `the right column cannot shrink at ${width}px`).toBe("0px");
+    const page_ = await metrics(page);
+    expect(page_.scrollWidth, `the page scrolls sideways at ${width}px`).toBeLessThanOrEqual(
+      page_.innerWidth,
+    );
+
+    // The short label is what the row shows; the full phrase stays the
+    // control's accessible name, so the long form is still reachable.
+    await expect(page.locator(".map-toolbar .aoi-short").first()).toHaveText("Draw");
+    for (const phrase of ["Draw AOI", "Show AOI", "Clear AOI"]) {
+      await expect(page.getByLabel(phrase, { exact: true })).toHaveCount(1);
+    }
+  });
+}
+
+for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= BREAKPOINT)) {
   test(`${width}px (${label}): Run, Clear, Copy are 44×44 with the 8px rhythm`, async ({
     page,
   }) => {
