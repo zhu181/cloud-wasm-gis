@@ -238,3 +238,62 @@ describe("ctx.map.addLayer round-trip (worker-protocol §2)", () => {
     expect(layer.item.assets.out?.href).toBe("local://r-prov/out.tif");
   });
 });
+
+describe("ctx.map.fit round-trip (worker-protocol §2)", () => {
+  it("posts a fit and resolves only after the fitDone ack", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    bus.handle({
+      type: "run",
+      runId: "r-fit",
+      code: `
+        await ctx.map.fit([6.0, 46.1, 6.05, 46.15], { maxZoom: 12 });
+        ctx.log.info("fitted");
+      `,
+    });
+
+    const deadline = Date.now() + 2000;
+    let fit = posted.find((msg) => msg.type === "fit");
+    while (fit === undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      fit = posted.find((msg) => msg.type === "fit");
+    }
+    if (fit?.type !== "fit") throw new Error("no fit message");
+    expect(fit.bbox).toEqual([6.0, 46.1, 6.05, 46.15]);
+    expect(fit.maxZoom).toBe(12);
+    // Omitted options stay omitted: the defaults are main's to apply.
+    expect(fit.padding).toBeUndefined();
+    // The map has not said it moved yet, so the script has not continued.
+    expect(posted.some((msg) => msg.type === "result")).toBe(false);
+    expect(posted.some((msg) => msg.type === "log" && msg.message === "fitted")).toBe(false);
+
+    bus.handle({ type: "fitDone", runId: "r-fit", fitRequestId: fit.fitRequestId });
+
+    const done = Date.now() + 2000;
+    while (!posted.some((msg) => msg.type === "result") && Date.now() < done) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(posted.some((msg) => msg.type === "result")).toBe(true);
+    expect(posted.some((msg) => msg.type === "log" && msg.message === "fitted")).toBe(true);
+  });
+
+  it("rejects a degenerate box in the worker, before any fit message", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    bus.handle({
+      type: "run",
+      runId: "r-fit-bad",
+      code: `await ctx.map.fit([6, 46, 5, 47]);`,
+    });
+
+    const deadline = Date.now() + 2000;
+    while (!posted.some((msg) => msg.type === "error") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const error = posted.find((msg) => msg.type === "error");
+    // A west>east box would throw inside MapLibre on the main thread, where the
+    // script could never hear about it.
+    expect(error?.type === "error" ? error.error.code : "").toBe("INVALID_INPUT");
+    expect(posted.some((msg) => msg.type === "fit")).toBe(false);
+  });
+});

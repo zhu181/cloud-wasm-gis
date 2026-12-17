@@ -193,6 +193,11 @@ header {
   white-space: nowrap;
 }
 
+/* The toolbar's phrase and its short form; the breakpoint below swaps them. */
+.map-toolbar .aoi-short {
+  display: none;
+}
+
 .editor {
   height: var(--editor-height, 22rem);
   flex: 0 0 auto;
@@ -746,5 +751,45 @@ button.quiet:disabled {
   .run-bar .bar-action {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  /* The phone toolbar shares a 335px column with the map, and a control off the
+     right edge is a control nobody uses. The phrases shorten to their verb —
+     the full phrase stays the control's accessible name — the gap and the type
+     step down, and the checkbox loses the margin a form control is born with.
+     The box's four numbers are the widest thing in the row and the only place
+     they are stated, so rather than clip the basemap's name or break the
+     numbers mid-value, the row wraps and the readout takes a line of its own.
+     The sideways scroll above stays as the fallback for anything that still
+     refuses to fit. */
+  .map-toolbar {
+    flex-wrap: wrap;
+    gap: 0.125rem 0.5rem;
+    font-size: 0.75rem;
+  }
+
+  .map-toolbar .aoi-full,
+  .map-toolbar .basemap-word {
+    display: none;
+  }
+
+  .map-toolbar .aoi-short {
+    display: inline;
+  }
+
+  .map-toolbar input[type="checkbox"] {
+    margin: 0 0.25rem 0 0;
+  }
+
+  /* Clear is the only button in the row, so its padding is the row's slack: it
+     gives up a little width on each side, and the height — the part a thumb
+     aims at — is untouched. */
+  .map-toolbar button.quiet {
+    padding: 0.35rem 0.6rem;
+  }
+
+  .map-toolbar code {
+    flex: 0 0 100%;
+    white-space: nowrap;
   }
 }

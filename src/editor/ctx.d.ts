@@ -207,6 +207,10 @@ interface MapApi {
       item?: StacItem; // provenance; pass the plugin/tool item to keep its processed_by
     },
   ): Promise<string>;
+  /** Fits the map to a WGS84 box — the script's own output, or the AOI it read.
+   *  Resolves once the main thread has moved the map (worker-protocol §2), so
+   *  an `await` is ordered with the next statement. */
+  fit(bbox: BBox, opts?: { padding?: number; maxZoom?: number }): Promise<void>;
 }
 
 /** The v1 kernel surface: five curated geolibre-wasm tools (ctx-api §5). */

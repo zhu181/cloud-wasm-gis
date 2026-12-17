@@ -31,8 +31,9 @@ describe("protocol message union (worker-protocol.md §2)", () => {
       { type: "run", runId: "r1", code: "1" },
       { type: "cancel", runId: "r1" },
       { type: "layerAdded", runId: "r1", layerRequestId: "L1", layerId: "lyr_1" },
+      { type: "fitDone", runId: "r1", fitRequestId: "F1" },
     ];
-    expect(messages).toHaveLength(6);
+    expect(messages).toHaveLength(7);
   });
 
   it("accepts every FromWorker shape", () => {
@@ -60,6 +61,15 @@ describe("protocol message union (worker-protocol.md §2)", () => {
         name: "aoi",
         style: {},
       },
+      { type: "fit", runId: "r1", fitRequestId: "F1", bbox: [0, 0, 1, 1] },
+      {
+        type: "fit",
+        runId: "r1",
+        fitRequestId: "F2",
+        bbox: [6, 46, 7, 47],
+        padding: 0,
+        maxZoom: 12,
+      },
       { type: "result", runId: "r1", item: stacItem(), stdout: [], durationMs: 1 },
       { type: "error", runId: "r1", error: { code: "INTERNAL", message: "x" } },
       {
@@ -68,7 +78,7 @@ describe("protocol message union (worker-protocol.md §2)", () => {
         error: { code: "NETWORK", message: "x", hint: "y", cause: "z" },
       },
     ];
-    expect(messages).toHaveLength(10);
+    expect(messages).toHaveLength(12);
   });
 });
 

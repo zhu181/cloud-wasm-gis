@@ -55,11 +55,21 @@ export interface MapViewProps {
   aoiVisible: boolean;
   layers: MapLayer[];
   /**
-   * A "zoom to layer" click, identified by a nonce so two clicks on the same
-   * bbox still re-zoom. UI-only: a viewport change, no map state and no part
-   * of the worker protocol.
+   * A "zoom to layer" click or a script's `ctx.map.fit`, identified by a nonce
+   * so two requests for the same bbox still re-zoom. A viewport change and no
+   * map state. `padding`/`maxZoom` fall back to the ctx-api defaults (48 px,
+   * 14) when a script leaves them out; `requestId` is set for a script's fit
+   * only, so the move can be acked back to the worker.
    */
-  zoomRequest: { bbox: BBox; nonce: number } | null;
+  zoomRequest: {
+    bbox: BBox;
+    nonce: number;
+    padding?: number;
+    maxZoom?: number;
+    requestId?: string;
+  } | null;
+  /** Called after a script-driven fit has moved the camera (worker-protocol §2). */
+  onFitted?: (requestId: string) => void;
 }
 
 export function MapView({
@@ -70,6 +80,7 @@ export function MapView({
   aoiVisible,
   layers,
   zoomRequest,
+  onFitted,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -85,6 +96,13 @@ export function MapView({
     drawingRef.current = drawing;
     onBboxRef.current = onBbox;
   }, [drawing, onBbox]);
+
+  // Read through a ref: the fit effect below must not re-run (and re-fit) just
+  // because App re-rendered with a fresh callback.
+  const onFittedRef = useRef(onFitted);
+  useEffect(() => {
+    onFittedRef.current = onFitted;
+  }, [onFitted]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -213,12 +231,37 @@ export function MapView({
     else map.once("load", apply);
   }, [bbox, aoiVisible]);
 
-  // "Zoom to layer" moves the viewport and nothing else.
+  // "Zoom to layer" and ctx.map.fit move the viewport and nothing else.
   useEffect(() => {
     if (zoomRequest === null) return;
     const map = mapRef.current;
     if (map === null) return;
-    map.fitBounds(zoomRequest.bbox, { padding: 48, maxZoom: 14 });
+    const requestId = zoomRequest.requestId;
+    if (requestId === undefined) {
+      map.fitBounds(zoomRequest.bbox, {
+        padding: zoomRequest.padding ?? 48,
+        maxZoom: zoomRequest.maxZoom ?? 14,
+      });
+      return;
+    }
+    // fitBounds flies there, so the camera is still moving when it returns:
+    // the ack waits for moveend, which is what makes the script's promise mean
+    // "the map has moved" rather than "the map was told to move".
+    let acked = false;
+    const ack = (): void => {
+      if (acked) return;
+      acked = true;
+      map.off("moveend", ack);
+      onFittedRef.current?.(requestId);
+    };
+    map.once("moveend", ack);
+    map.fitBounds(zoomRequest.bbox, {
+      padding: zoomRequest.padding ?? 48,
+      maxZoom: zoomRequest.maxZoom ?? 14,
+    });
+    // A fit to the view the camera is already on moves nothing, so no moveend
+    // would come and the promise would hang.
+    if (!map.isMoving()) ack();
   }, [zoomRequest]);
 
   // Draw mode disables panning so a drag draws a box instead of moving the map.

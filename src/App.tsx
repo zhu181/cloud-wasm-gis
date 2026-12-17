@@ -30,6 +30,7 @@ import { Splitter } from "./shell/Splitter.tsx";
 import { WorkerStatus, type WorkerStatusFacts } from "./shell/WorkerStatus.tsx";
 import { RunBar } from "./shell/RunBar.tsx";
 import { RunRail } from "./shell/RunRail.tsx";
+import { runInitiatorLine, type RunInitiator } from "./shell/run-initiator.ts";
 import type { RunResult } from "./shell/run-status.ts";
 import { registerAgentTools } from "./agent/register.ts";
 import type { AgentBridge, RunOutcome } from "./agent/tools.ts";
@@ -110,8 +111,17 @@ export default function App() {
   // layerId → what "zoom to layer" can aim at. PNGs know their bbox at
   // registration; a COG's extent is read from its own georeferencing.
   const [extents, setExtents] = useState<Record<string, LayerExtent>>({});
-  const [zoomRequest, setZoomRequest] = useState<{ bbox: BBox; nonce: number } | null>(null);
+  const [zoomRequest, setZoomRequest] = useState<{
+    bbox: BBox;
+    nonce: number;
+    padding?: number;
+    maxZoom?: number;
+    requestId?: string;
+  } | null>(null);
   const zoomNonce = useRef(0);
+  // fitRequestId → the run that asked for it, so MapView's report of the move
+  // can be acked to that run (worker-protocol §2 `fitDone`).
+  const fitAcksRef = useRef(new Map<string, string>());
   const [running, setRunning] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -278,7 +288,7 @@ export default function App() {
           if (signal.aborted) return refuse("the call was cancelled", "cancelled");
           const pending: AgentRun = { runId: "", logs: [], layerIds: [], onLog, resolve };
           agentRunRef.current = pending;
-          const runId = runScript(script);
+          const runId = runScript(script, { kind: "agent", tool: "run_script" });
           if (runId === null) {
             agentRunRef.current = null;
             return refuse("a run is already in progress");
@@ -394,6 +404,20 @@ export default function App() {
         registerLayer(layer);
         break;
       }
+      case "fit": {
+        // A script's ctx.map.fit goes through the same seam as "zoom to layer",
+        // tagged so MapView can report the move once the camera has arrived.
+        fitAcksRef.current.set(msg.fitRequestId, msg.runId);
+        zoomNonce.current += 1;
+        setZoomRequest({
+          bbox: msg.bbox,
+          nonce: zoomNonce.current,
+          requestId: msg.fitRequestId,
+          ...(msg.padding !== undefined ? { padding: msg.padding } : {}),
+          ...(msg.maxZoom !== undefined ? { maxZoom: msg.maxZoom } : {}),
+        });
+        break;
+      }
       case "result":
         resolveAgentRun({
           status: "ok",
@@ -434,12 +458,20 @@ export default function App() {
     }
   }
 
-  function runScript(script: string, bboxOverride: BBox | null = bboxRef.current): string | null {
+  function runScript(
+    script: string,
+    initiator: RunInitiator,
+    bboxOverride: BBox | null = bboxRef.current,
+  ): string | null {
     const client = workerRef.current;
     if (client === null || runningRef.current) return null;
     setRunError(null);
     setLastRun(null);
     setRunning(true);
+    // The rail shows every Run's transcript, so it opens with who started it —
+    // an agent-triggered run is otherwise indistinguishable from one the human
+    // started, and the same console holds both (GLOSSARY "Run").
+    setLogs((prev) => [...prev.slice(-199), runInitiatorLine(initiator)]);
     startedAtRef.current = Date.now();
     const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
     runIdRef.current = runId;
@@ -466,7 +498,7 @@ export default function App() {
     selectedRef.current = null;
     setSelectedItemId(null);
     // Stage 1 of the star chain happens on draw: a search, no click required.
-    if (!runningRef.current) runScript(searchScript(search), next);
+    if (!runningRef.current) runScript(searchScript(search), { kind: "explorer" }, next);
   }
 
   /** One export, one rail line (ADR-0019 §3). Disabled controls never get here. */
@@ -587,6 +619,14 @@ export default function App() {
     setZoomRequest({ bbox: extent, nonce: zoomNonce.current });
   }
 
+  /** MapView has moved the camera for a script's fit: the run may continue. */
+  function handleFitted(fitRequestId: string): void {
+    const runId = fitAcksRef.current.get(fitRequestId);
+    if (runId === undefined) return;
+    fitAcksRef.current.delete(fitRequestId);
+    workerRef.current?.fitDone(runId, fitRequestId);
+  }
+
   return (
     <main className="app">
       <header>
@@ -620,7 +660,11 @@ export default function App() {
               : ({ "--editor-height": `${editorHeight}px` } as CSSProperties)
           }
         >
-          <CodeEditor value={code} onChange={setCode} onRun={() => runScript(code)} />
+          <CodeEditor
+            value={code}
+            onChange={setCode}
+            onRun={() => runScript(code, { kind: "button" })}
+          />
           <Splitter
             orientation="horizontal"
             label="Resize the script editor"
@@ -644,7 +688,7 @@ export default function App() {
             sceneCount={items.length}
             layerCount={layers.length}
             logCount={logs.length}
-            onRun={() => runScript(code)}
+            onRun={() => runScript(code, { kind: "button" })}
             onSample={() => setCode(OPENEO_SCRIPT)}
             onClear={() => setLogs([])}
             onCopy={() => {
@@ -659,9 +703,9 @@ export default function App() {
               running={running}
               onSearch={(params) => {
                 setSearch(params);
-                runScript(searchScript(params));
+                runScript(searchScript(params), { kind: "explorer" });
               }}
-              onOpenEO={(script) => runScript(script)}
+              onOpenEO={(script) => runScript(script, { kind: "explorer" })}
             />
             <JobPanel
               jobs={jobs}
@@ -726,36 +770,43 @@ export default function App() {
               <input
                 type="checkbox"
                 data-testid="draw-bbox"
+                aria-label="Draw AOI"
                 checked={drawing}
                 onChange={(event) => setDrawing(event.target.checked)}
               />{" "}
-              Draw AOI
+              <span className="aoi-full">Draw AOI</span>
+              <span className="aoi-short">Draw</span>
             </label>
             <label>
               <input
                 type="checkbox"
                 data-testid="show-aoi"
+                aria-label="Show AOI"
                 checked={aoiVisible}
                 onChange={(event) => setAoiVisible(event.target.checked)}
               />{" "}
-              Show AOI
+              <span className="aoi-full">Show AOI</span>
+              <span className="aoi-short">Show</span>
             </label>
             <button
               type="button"
               className="quiet"
               data-testid="clear-aoi"
+              aria-label="Clear AOI"
               disabled={bbox === null}
               onClick={() => {
                 bboxRef.current = null; // runScript reads the ref, not the state
                 setBbox(null);
               }}
             >
-              Clear AOI
+              <span className="aoi-full">Clear AOI</span>
+              <span className="aoi-short">Clear</span>
             </button>
             <label>
-              Basemap
+              <span className="basemap-word">Basemap</span>
               <select
                 data-testid="basemap"
+                aria-label="Basemap"
                 value={basemap}
                 onChange={(event) => {
                   const next = event.target.value as BasemapId;
@@ -789,6 +840,7 @@ export default function App() {
             aoiVisible={aoiVisible}
             layers={layers}
             zoomRequest={zoomRequest}
+            onFitted={handleFitted}
           />
         </div>
       </div>

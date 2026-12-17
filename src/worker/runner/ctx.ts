@@ -26,6 +26,9 @@ export interface CtxRunHooks {
   /** Registers the resolver the bus calls when the main thread acks a layer
    *  (`layerAdded`, worker-protocol §2). */
   registerLayerAck: (layerRequestId: string, resolve: (layerId: string) => void) => void;
+  /** Registers the resolver the bus calls once the map has moved (`fitDone`,
+   *  worker-protocol §2). */
+  registerFitAck: (fitRequestId: string, resolve: () => void) => void;
   /** Plugins uploaded this session, by name (worker-protocol §2 `plugin`). */
   plugins?: ReadonlyMap<string, ArrayBuffer>;
   /** The pasted openEO token, when the page has one (ADR-0010). Read-only from
@@ -135,6 +138,34 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       checkCancel();
       log.info(`layer "${name}" added as ${layerId}`, { layerId });
       return layerId;
+    },
+
+    async fit(bbox: BBox, opts?: { padding?: number; maxZoom?: number }): Promise<void> {
+      checkCancel();
+      // MapLibre throws on a degenerate box, and that throw would happen on the
+      // main thread where nothing can report it back — so the check is here,
+      // where it can still reach the script.
+      if (!bbox.every(Number.isFinite) || bbox[0] > bbox[2] || bbox[1] > bbox[3]) {
+        throw new CtxError(`fit needs a [west, south, east, north] box, got ${bbox.join(", ")}`, {
+          code: "INVALID_INPUT",
+          hint: "pass window.bbox or the item's bbox (ctx-api §0)",
+        });
+      }
+      // The viewport is main-thread state: the promise stays pending until the
+      // camera has actually moved, so `await` orders the next statement after
+      // the fit rather than after the postMessage (§3b).
+      const fitRequestId = crypto.randomUUID();
+      const ack = new Promise<void>((resolve) => hooks.registerFitAck(fitRequestId, resolve));
+      hooks.post({
+        type: "fit",
+        runId: hooks.runId,
+        fitRequestId,
+        bbox,
+        ...(opts?.padding !== undefined ? { padding: opts.padding } : {}),
+        ...(opts?.maxZoom !== undefined ? { maxZoom: opts.maxZoom } : {}),
+      });
+      await ack;
+      checkCancel();
     },
   };
   const plugin: PluginApi = createPluginApi({

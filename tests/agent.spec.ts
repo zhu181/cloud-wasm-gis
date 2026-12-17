@@ -193,6 +193,11 @@ test.describe("agent tools", () => {
     // The layer the script added is in the main-thread registry, like any Run's.
     await expect(page.getByTestId("layer-item").first()).toBeVisible({ timeout: 240_000 });
     await expect(page.getByTestId("run-error")).toHaveCount(0);
+    // The rail's opening line names the tool that started this Run, so an agent
+    // run is distinguishable from one a human started in the same console.
+    await expect(page.getByTestId("console")).toContainText("run started by run_script (agent)", {
+      timeout: 240_000,
+    });
     expect(consoleErrors).toEqual([]);
   });
 
