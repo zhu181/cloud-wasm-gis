@@ -490,6 +490,14 @@ export default function App() {
     if (layer.kind === "png") URL.revokeObjectURL(layer.url);
     artifactsRef.current.removeLayer(layerId);
     setLayers((prev) => prev.filter((candidate) => candidate.id !== layerId));
+    // Extents leave with their layer: the record only ever mirrors the
+    // registry, and a leaked key would grow for the life of the tab.
+    setExtents((prev) => {
+      if (!(layerId in prev)) return prev;
+      const next = { ...prev };
+      delete next[layerId];
+      return next;
+    });
   }
 
   /** Hiding is a paint flip on the map; the registry row stays put. */

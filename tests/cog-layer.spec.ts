@@ -211,6 +211,20 @@ test("row controls: hide, opacity and rank on the COG and PNG tiers", async ({ p
     { timeout: 15_000 },
   );
 
+  // The AOI must survive a run: PNG overlays move to the top of the style, so
+  // MapView re-moves the annotations above them.
+  const order = await page.evaluate(() => {
+    const map = (
+      document.querySelector('[data-testid="map"]') as HTMLDivElement & {
+        __map?: { getStyle(): { layers: { id: string }[] } };
+      }
+    ).__map;
+    if (map === undefined) throw new Error("no __map seam");
+    return map.getStyle().layers.map((layer) => layer.id);
+  });
+  const topPng = Math.max(...order.map((id, i) => (id.startsWith("layer-") ? i : -1)));
+  expect(order.indexOf("bbox-aoi")).toBeGreaterThan(topPng);
+
   await expect(page.getByTestId("run-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

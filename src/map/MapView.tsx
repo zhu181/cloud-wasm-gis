@@ -280,6 +280,13 @@ export function MapView({
         map.setPaintProperty(sourceId, "raster-opacity", layer.opacity);
         map.moveLayer(sourceId);
       }
+      // The raster moves above the annotations, so after the loop put them
+      // back on top — otherwise a run's PNG overlay buries the AOI and Show
+      // AOI has nothing to show. Moving an empty-source line layer is a pure
+      // ordering change.
+      for (const id of [DRAFT_SOURCE, AOI_SOURCE]) {
+        if (map.getLayer(id) !== undefined) map.moveLayer(id);
+      }
     };
 
     if (map.isStyleLoaded()) apply();
