@@ -60,30 +60,59 @@ header {
   border-bottom: 1px solid var(--border);
 }
 
-.milestones {
-  display: flex;
-  gap: 0.75rem;
-  border: none;
-  border-radius: 0;
-  overflow: visible;
+.proposition {
   margin: 0;
-  margin-left: auto;
-}
-
-.milestones li {
-  display: flex;
-  gap: 0.4rem;
-  align-items: baseline;
-  padding: 0;
-  background: none;
-  font-size: 0.75rem;
   color: var(--muted);
+  font-size: 0.8125rem;
 }
 
-.milestones li + li {
-  border-top: none;
-  padding-left: 0.75rem;
-  border-left: 1px solid var(--border);
+/* The header's outbound links, right-aligned where the milestone chips were.
+   The References popover hangs from the row's end so it never widens the page:
+   `max-width` is bounded by the viewport, not by the header's content. */
+.header-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  margin-left: auto;
+  font-size: 0.8125rem;
+}
+
+.references {
+  position: relative;
+}
+
+.references summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.references-panel {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: min(20rem, calc(100vw - 2.5rem));
+  padding: 0.75rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.references-panel ul {
+  margin: 0.25rem 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.references-panel section:last-child ul {
+  margin-bottom: 0;
+}
+
+.references-group {
+  margin: 0;
+  font-weight: 600;
 }
 
 .workspace {
@@ -673,21 +702,6 @@ button.quiet:disabled {
 
 .run-rail pre[data-empty="true"] {
   font-style: italic;
-}
-
-.tagline {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.8125rem;
-}
-
-.milestones {
-  padding: 0;
-  list-style: none;
-}
-
-.milestones .id {
-  font-family: ui-monospace, Consolas, monospace;
 }
 
 .datum-warning {

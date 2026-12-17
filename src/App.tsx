@@ -88,11 +88,35 @@ function countItems(item: StacItem): number {
   return Array.isArray(features) ? features.length : 1;
 }
 
-/** Header strip: each id is labelled, so it never reads as bare `M1 M2 M3`. */
-const milestones = [
-  { id: "M1", title: "Star chain" },
-  { id: "M2", title: "WASI plugin" },
-  { id: "M3", title: "openEO job" },
+/**
+ * The header popover's links: the README's `## References`, in the same three
+ * groups and with byte-identical URLs — the two lists must not drift.
+ */
+const references = [
+  {
+    group: "Specs",
+    links: [
+      { label: "STAC", href: "https://stacspec.org/" },
+      { label: "Cloud-Optimized GeoTIFF", href: "https://cogeo.org/" },
+      { label: "openEO API 1.2.0", href: "https://api.openeo.org/1.2.0/" },
+      { label: "WebMCP", href: "https://webmachinelearning.github.io/webmcp/" },
+    ],
+  },
+  {
+    group: "Data",
+    links: [
+      { label: "Earth Search by Element 84", href: "https://element84.com/earth-search/" },
+      { label: "Copernicus Data Space", href: "https://dataspace.copernicus.eu/" },
+    ],
+  },
+  {
+    group: "Software",
+    links: [
+      { label: "MapLibre GL JS", href: "https://maplibre.org/maplibre-gl-js/docs/" },
+      { label: "deck.gl", href: "https://deck.gl/" },
+      { label: "geolibre", href: "https://github.com/opengeos/geolibre-rust" },
+    ],
+  },
 ];
 
 export default function App() {
@@ -631,17 +655,40 @@ export default function App() {
     <main className="app">
       <header>
         <h1>Cloud WASM GIS</h1>
-        <p className="tagline">
-          bbox → Sentinel-2 → COG windows → NDVI in the browser. No backend, no API key.
+        <p className="proposition">
+          Sentinel-2 → COG → NDVI, in your browser. No backend, no API key.
         </p>
-        <ul className="milestones">
-          {milestones.map((milestone) => (
-            <li key={milestone.id}>
-              <span className="id">{milestone.id}</span>
-              <strong>{milestone.title}</strong>
-            </li>
-          ))}
-        </ul>
+        <div className="header-links" data-testid="header-links">
+          <a href="https://github.com/zhu181/cloud-wasm-gis" target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+          <a
+            href="https://github.com/zhu181/cloud-wasm-gis/blob/main/docs/ctx-api.md"
+            target="_blank"
+            rel="noreferrer"
+          >
+            API
+          </a>
+          <details className="references" data-testid="references">
+            <summary>References</summary>
+            <div className="references-panel">
+              {references.map(({ group, links }) => (
+                <section key={group}>
+                  <p className="references-group">{group}</p>
+                  <ul>
+                    {links.map(({ label, href }) => (
+                      <li key={href}>
+                        <a href={href} target="_blank" rel="noreferrer">
+                          {label}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          </details>
+        </div>
       </header>
 
       <div

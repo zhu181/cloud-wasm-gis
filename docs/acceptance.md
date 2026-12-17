@@ -23,6 +23,13 @@ The specs live in `tests/`, run by the existing `vp`-managed Playwright setup
 
 - `tests/smoke.spec.ts` (exists) — shell renders quietly; with no backend
   configured only the paste box is offered (ADR-0011's backend-absent path).
+- `tests/header.spec.ts` (this issue) — the header's GitHub and API links
+  carry their exact hrefs, the References popover is closed until clicked and
+  then exposes the nine README links, and the header (popover open or closed)
+  does not overflow at 375px. Its test ids are `header-links` and `references`.
+- `tests/references.test.ts` (this issue) — the header's nine reference URLs
+  and the README's `## References` list are the same nine, in the same order,
+  read out of both files as text.
 - `tests/star-chain.spec.ts` (this issue) — bbox → Sentinel-2 → COG → NDVI →
   layer present. It is skipped (`test.describe.skip`) until the M1 UI ships and
   activates with a one-word edit; its header comment IS the data-testid

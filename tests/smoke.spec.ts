@@ -8,8 +8,10 @@ test("the shell renders and stays quiet", async ({ page }) => {
 
   await expect(page).toHaveTitle("Cloud WASM GIS");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Cloud WASM GIS");
-  await expect(page.getByRole("listitem")).toHaveCount(3);
-  await expect(page.getByText("Star chain")).toBeVisible();
+  await expect(page.getByTestId("header-links")).toBeVisible();
+  // Closed by default: the nine reference links stay out of the a11y tree
+  // (tests/header.spec.ts opens it and counts them).
+  await expect(page.getByTestId("references")).not.toHaveAttribute("open");
 
   expect(consoleErrors).toEqual([]);
 });
