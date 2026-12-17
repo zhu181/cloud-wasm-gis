@@ -30,6 +30,7 @@ import { Splitter } from "./shell/Splitter.tsx";
 import { WorkerStatus, type WorkerStatusFacts } from "./shell/WorkerStatus.tsx";
 import { RunBar } from "./shell/RunBar.tsx";
 import { RunRail } from "./shell/RunRail.tsx";
+import { runInitiatorLine, type RunInitiator } from "./shell/run-initiator.ts";
 import type { RunResult } from "./shell/run-status.ts";
 import { registerAgentTools } from "./agent/register.ts";
 import type { AgentBridge, RunOutcome } from "./agent/tools.ts";
@@ -278,7 +279,7 @@ export default function App() {
           if (signal.aborted) return refuse("the call was cancelled", "cancelled");
           const pending: AgentRun = { runId: "", logs: [], layerIds: [], onLog, resolve };
           agentRunRef.current = pending;
-          const runId = runScript(script);
+          const runId = runScript(script, { kind: "agent", tool: "run_script" });
           if (runId === null) {
             agentRunRef.current = null;
             return refuse("a run is already in progress");
@@ -434,12 +435,20 @@ export default function App() {
     }
   }
 
-  function runScript(script: string, bboxOverride: BBox | null = bboxRef.current): string | null {
+  function runScript(
+    script: string,
+    initiator: RunInitiator,
+    bboxOverride: BBox | null = bboxRef.current,
+  ): string | null {
     const client = workerRef.current;
     if (client === null || runningRef.current) return null;
     setRunError(null);
     setLastRun(null);
     setRunning(true);
+    // The rail shows every Run's transcript, so it opens with who started it —
+    // an agent-triggered run is otherwise indistinguishable from one the human
+    // started, and the same console holds both (GLOSSARY "Run").
+    setLogs((prev) => [...prev.slice(-199), runInitiatorLine(initiator)]);
     startedAtRef.current = Date.now();
     const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
     runIdRef.current = runId;
@@ -466,7 +475,7 @@ export default function App() {
     selectedRef.current = null;
     setSelectedItemId(null);
     // Stage 1 of the star chain happens on draw: a search, no click required.
-    if (!runningRef.current) runScript(searchScript(search), next);
+    if (!runningRef.current) runScript(searchScript(search), { kind: "explorer" }, next);
   }
 
   /** One export, one rail line (ADR-0019 §3). Disabled controls never get here. */
@@ -620,7 +629,11 @@ export default function App() {
               : ({ "--editor-height": `${editorHeight}px` } as CSSProperties)
           }
         >
-          <CodeEditor value={code} onChange={setCode} onRun={() => runScript(code)} />
+          <CodeEditor
+            value={code}
+            onChange={setCode}
+            onRun={() => runScript(code, { kind: "button" })}
+          />
           <Splitter
             orientation="horizontal"
             label="Resize the script editor"
@@ -644,7 +657,7 @@ export default function App() {
             sceneCount={items.length}
             layerCount={layers.length}
             logCount={logs.length}
-            onRun={() => runScript(code)}
+            onRun={() => runScript(code, { kind: "button" })}
             onSample={() => setCode(OPENEO_SCRIPT)}
             onClear={() => setLogs([])}
             onCopy={() => {
@@ -659,9 +672,9 @@ export default function App() {
               running={running}
               onSearch={(params) => {
                 setSearch(params);
-                runScript(searchScript(params));
+                runScript(searchScript(params), { kind: "explorer" });
               }}
-              onOpenEO={(script) => runScript(script)}
+              onOpenEO={(script) => runScript(script, { kind: "explorer" })}
             />
             <JobPanel
               jobs={jobs}
