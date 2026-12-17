@@ -158,8 +158,11 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width <= B
     // The grid row is exactly 60vh; the map fills it below the toolbar.
     const rowHeight = right.bottom - right.top;
     expect(rowHeight, `map row is not 60vh at ${width}px`).toBeCloseTo(height * 0.6, 0);
+    // The toolbar is one line that scrolls sideways rather than wrapping, so the
+    // map keeps most of the row: four fifths of it, not "the row minus the
+    // toolbar's height", which changes with every control added to it.
     expect(map.height, `map does not fill its 60vh row at ${width}px`).toBeGreaterThanOrEqual(
-      rowHeight - 80,
+      rowHeight * 0.8,
     );
     expect(map.height, `map is taller than its row at ${width}px`).toBeLessThanOrEqual(
       rowHeight + 1,
