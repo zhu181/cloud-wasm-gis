@@ -70,6 +70,27 @@ test("the drawn rectangle persists after mouseup", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+/**
+ * The basemap's tiles are somebody else's server: AMap answers inside China,
+ * and a CI runner may reach none of the four. MapLibre's `load` waits for
+ * every tile manager, so gating the overlays on it left the AOI with no source
+ * to draw into — the readout appeared and the rectangle never did, which is
+ * exactly how the deploy's smoke test failed. The overlays now hang off
+ * `style.load`, which needs the style and nothing else.
+ */
+test("the AOI draws even when the basemap never loads", async ({ page }) => {
+  // Left unanswered rather than aborted: an aborted tile counts as a finished
+  // (failed) request, while a hanging one is what a blocked host looks like —
+  // and only a hanging one keeps the tile manager from reporting loaded.
+  await page.route(/(autonavi|arcgisonline|eox|openstreetmap)/, () => {});
+  await page.goto("/");
+  await page.getByTestId("draw-bbox").click();
+  await dragAoi(page);
+
+  await expect(page.locator(".map-toolbar code")).toBeVisible();
+  await expect.poll(() => aoiState(page)).toMatchObject({ features: 1 });
+});
+
 test("Show AOI hides and re-shows the rectangle without dropping it", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("draw-bbox").click();
