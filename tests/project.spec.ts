@@ -6,7 +6,7 @@
 // stubs — because the whole point is that the browser's own storage agrees
 // with what the page wrote.
 import { expect, test, type Page } from "@playwright/test";
-import { writeProjectFile } from "../src/project/file.ts";
+import { projectZipMtime, writeProjectFile } from "../src/project/file.ts";
 import { buildSnapshot } from "../src/project/schema.ts";
 
 /** A `.cwgp` a *newer* build would write: one schemaVersion ahead, plus a
@@ -24,7 +24,7 @@ function newerProjectFile(): Buffer {
     backend: null,
   });
   const newer = { ...snapshot, schemaVersion: 2, futureField: "this build cannot interpret it" };
-  return Buffer.from(writeProjectFile(newer, new Map(), Date.UTC(1980, 0, 1)));
+  return Buffer.from(writeProjectFile(newer, new Map(), projectZipMtime()));
 }
 
 /** Replace the editor's text the way a user would (kernel.spec.ts's approach). */

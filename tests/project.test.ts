@@ -25,7 +25,7 @@ import {
   type SnapshotInput,
   type StoredRun,
 } from "../src/project/schema.ts";
-import { readProjectFile, writeProjectFile } from "../src/project/file.ts";
+import { projectZipMtime, readProjectFile, writeProjectFile } from "../src/project/file.ts";
 import {
   Autosaver,
   evictProjectLayers,
@@ -307,6 +307,27 @@ describe(".cwgp file (#78)", () => {
     const result = readProjectFile(writeProjectFile(newer, new Map()));
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.readOnly).toBe(true);
+  });
+
+  test("is byte-identical across timezones (#83)", () => {
+    // The zip header stores LOCAL calendar fields of new Date(mtime), so a
+    // fixed instant like Date.UTC(1980,0,1) encodes a different hour in each
+    // zone — committed bytes would fail CI's git diff there. Local midnight
+    // is recomputed per zone: each environment computes it in its own zone,
+    // and fflate reads back 1980-01-01 00:00 everywhere, so the bytes match.
+    const { snapshot, blobs } = project();
+    const bytes: Uint8Array[] = [];
+    for (const zone of ["UTC", "Asia/Shanghai", "America/New_York"]) {
+      const had = process.env.TZ;
+      process.env.TZ = zone;
+      try {
+        bytes.push(writeProjectFile(snapshot, blobs, projectZipMtime()));
+      } finally {
+        process.env.TZ = had;
+      }
+    }
+    expect(bytes[1]).toEqual(bytes[0]);
+    expect(bytes[2]).toEqual(bytes[0]);
   });
 
   test("a manifest naming a missing blob loads as a partial project, not a failure", () => {

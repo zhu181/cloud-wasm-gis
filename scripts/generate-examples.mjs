@@ -27,7 +27,9 @@ const { GALLERY } = await import(new URL("../src/gallery.ts", import.meta.url));
 const { buildSnapshot, PROJECT_SCHEMA_VERSION } = await import(
   new URL("../src/project/schema.ts", import.meta.url)
 );
-const { writeProjectFile } = await import(new URL("../src/project/file.ts", import.meta.url));
+const { writeProjectFile, projectZipMtime } = await import(
+  new URL("../src/project/file.ts", import.meta.url)
+);
 
 const force = process.argv.includes("--force");
 
@@ -72,10 +74,10 @@ async function main() {
       );
     }
     // A fixed zip mtime keeps the bytes stable across runs, so CI can
-    // `git diff --exit-code` them. Milliseconds (fflate's unit), at the zip
-    // DOS epoch: 1980-01-01 is the earliest a zip header can express.
-    const mtime = Date.UTC(1980, 0, 1);
-    const bytes = writeProjectFile(snapshot, new Map(), mtime);
+    // `git diff --exit-code` them. projectZipMtime() is local midnight of the
+    // DOS epoch — a zip header stores local calendar fields, so a fixed
+    // instant would encode a different hour in each timezone (#83).
+    const bytes = writeProjectFile(snapshot, new Map(), projectZipMtime());
     const target = join(outDir, `${example.id}.cwgp`);
     await writeFile(target, bytes);
     console.log(`generated ${target} (${bytes.byteLength} bytes)`);

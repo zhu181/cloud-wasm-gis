@@ -21,13 +21,37 @@ import {
   type ProjectSnapshot,
 } from "./schema.ts";
 
+/** The zip mtime for a file whose bytes must not change between runs.
+ *
+ * A zip header stores the **local** calendar fields of `new Date(mtime)` —
+ * `getFullYear`, `getMonth`, `getDate`, `getHours` (see fflate's `wzh`) — not
+ * an instant. So a fixed instant like `Date.UTC(1980, 0, 1)` does *not* pin the
+ * header: it encodes 08:00 at UTC+8 and 00:00 at UTC, which is exactly how the
+ * committed gallery files came to differ from CI's regenerated ones (#83), and
+ * west of UTC it rolls back to 1979 and makes fflate throw
+ * `date not in range 1980-2099`.
+ *
+ * This value is *local* midnight of the zip DOS epoch, so fflate reads back
+ * 1980-01-01 00:00 in every timezone and the bytes are identical everywhere.
+ * 1980-01-01 is the earliest a zip header can express.
+ *
+ * A function, not a module-scope `const`: each caller invokes it in the zone
+ * that will actually read the file back, so the "local midnight" it returns is
+ * the one for that zone. (An exported `const` evaluated once at import time
+ * would bake in the importing module's zone.)
+ */
+export function projectZipMtime(): number {
+  return new Date(1980, 0, 1).getTime();
+}
+
 /** Zip the snapshot and its blobs into the bytes of a `.cwgp` file.
  *
  * `mtime` (milliseconds since the epoch — fflate passes it to `new Date()` —
  * default now) is passed to fflate so a
  * generated file can be byte-identical across runs: the gallery's committed
  * `.cwgp`s are compared with `git diff` in CI (#83), and a zip header that
- * carries `Date.now()` would dirty the tree on every regeneration. */
+ * carries `Date.now()` would dirty the tree on every regeneration. Pass
+ * `projectZipMtime()` for that; a raw instant is not timezone-independent. */
 export function writeProjectFile(
   snapshot: ProjectSnapshot,
   blobs: ReadonlyMap<string, ArrayBuffer>,
