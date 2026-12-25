@@ -56,7 +56,17 @@ jobs:
           fi
           # wrangler prints `Deployed … (https://<name>.<subdomain>.workers.dev)`
           # on success; that hostname is the preview.
-          npx wrangler deploy --config wrangler.preview.toml | tee deploy.log
+          if ! npx wrangler deploy --config wrangler.preview.toml | tee deploy.log; then
+            # The preview Worker has its own name, so a CLOUDFLARE_API_TOKEN
+            # scoped to "specific Workers" (rather than all of them) can deploy
+            # the public site and still get 403 "No access to the specified
+            # resource" here. Name the fix, because the wrangler message does not.
+            echo "::error::the preview Worker could not be deployed — see deploy.log above."
+            echo "::error::if it says 'No access to the specified resource', add the account's"
+            echo "::error::'Workers Scripts: Edit' permission to CLOUDFLARE_API_TOKEN, or add"
+            echo "::error::the script 'cloud-wasm-gis-preview' to its Workers allow-list (ADR-0020)."
+            exit 1
+          fi
           url="$(grep -oE 'https://[A-Za-z0-9.-]+workers\.dev' deploy.log | tail -1)"
           if [ -z "$url" ]; then
             echo "::error::wrangler did not report a preview hostname."

@@ -30,7 +30,7 @@
     "vendor:wasm": "node scripts/vendor-wasm.mjs",
     "tools:catalogue": "node scripts/generate-tool-catalogue.mjs --force",
     "postinstall": "node scripts/vendor-wasm.mjs",
-    "precheck": "node scripts/vendor-wasm.mjs",
+    "precheck": "node scripts/vendor-wasm.mjs && node scripts/generate-tool-catalogue.mjs && node scripts/generate-examples.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "examples": "node scripts/generate-examples.mjs --force"
   },
