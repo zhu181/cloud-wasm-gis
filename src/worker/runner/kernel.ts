@@ -15,6 +15,7 @@
 import type { CogBytes, ToolResult, V1ToolId } from "../../editor/ctx.d.ts";
 import type { StacItem } from "../protocol.ts";
 import { GEOLIBRE_WASM, GEOLIBRE_WASM_VERSION } from "../../generated/geolibre-wasm.ts";
+import type { BudgetLedger } from "./budget.ts";
 import { CtxError, toCtxError } from "./errors.ts";
 import type { LogApi } from "../../editor/ctx.d.ts";
 import {
@@ -62,6 +63,10 @@ export interface KernelRuntime {
   scriptHash?: string;
   /** Ids of the items whose bytes this run read: the produced item's parents. */
   parentItems?: Set<string>;
+  /** The run's total-memory ledger (#70). Harvested output is retained by the
+   *  script until the run ends, so it counts — `enforceCaps`' 256 MiB per-run
+   *  cap bounds one tool's output, this bounds everything at once. */
+  budget?: BudgetLedger | undefined;
 }
 
 export interface Kernel {
@@ -258,6 +263,14 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
       });
     }
     enforceCaps(caps, files); // #76: 50 files / 256 MiB per run
+    // #70: what a tool hands back is retained until the run ends, so the total
+    // ledger counts it too — reserved after the per-run cap, so a tool that is
+    // fine on its own can still be refused when the run is already full.
+    if (rt.budget !== undefined) {
+      let bytes = 0;
+      for (const buffer of Object.values(files)) bytes += buffer.byteLength;
+      if (bytes > 0) rt.budget.reserve(`output of ${id}`, bytes);
+    }
     const bbox = await boundsOfFirstCog(files, rt);
     return {
       exitCode: raw.exitCode,

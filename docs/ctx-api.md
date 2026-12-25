@@ -299,9 +299,9 @@ weight and the 2 s budget are unchanged. Amendments this slice pinned in the cod
 - **`rasterCalculator`'s `epsg` / `transform` / `nodata` are accepted and ignored** (they are `@deprecated` in the
   d.ts): the kernel takes georeferencing from the input COGs and has no parameter to override it. Passing them
   logs a warning instead of silently dropping the caller's intent.
-- **Tool output is not memory-budgeted.** §9's `memoryBudget` counts `RasterHandle`s and `CogBytes`; bytes handed
+- **Tool output is not memory-budgeted by the kernel.** §9's `memoryBudget` counts `RasterHandle`s; bytes handed
   to the kernel live in its own linear memory, which exposes no cap. Tool output bytes count when they come back
-  as `files` (they are ordinary `ArrayBuffer`s).
+  as `files` (they are ordinary `ArrayBuffer`s), and `ctx.run.tool` caps one run at 50 files / 256 MiB.
 - **Provenance**: tool output is `processed_by: "local"` (it is our kernel, not a user's plugin), and each produced
   file is an asset with href `local://<runId>/<path>` — provenance, not a fetchable address. The bytes are in
   `files`.
@@ -519,9 +519,20 @@ Mapping: range/`200` → `RANGE_UNSUPPORTED`; TIFF parse → `DECODE`; wasm trap
 storage refusal → `QUOTA`.
 
 **Memory.** No package exposes a cap (`geolibre-wasm` wasm has no declared maximum; wasm32 ceiling is 4 GiB),
-so the runner enforces a budget itself: `ctx.capabilities.memoryBudget` (default 512 MiB) counts live
-`RasterHandle`s and `CogBytes`. Exceeding it throws `CtxError("memory budget exceeded", { code: "QUOTA" })`
-*before* allocating. All handles are disposed at run end; a script may call `handle.dispose()` early.
+so the runner enforces budgets itself (#70), at two scopes:
+
+- **Per allocation** — `ctx.capabilities.memoryBudget` (default 512 MiB) caps one `RasterHandle`, so a single
+  oversized `open` is refused with `CtxError("memory budget exceeded", { code: "QUOTA" })` *before* allocating.
+- **Per run, total** — one ledger counts *everything the worker retains*: open `RasterHandle`s, COG bytes a script
+  holds, tool output `files`, and the layer payloads handed to the page (`ctx.map.addLayer` transfers them, but the
+  tab keeps them while the layer is on the map). **1 GiB is the soft line**: the first crossing logs one
+  `warn` (kind `memory`, with the total and the five biggest holders) and the run continues. **1.5 GiB is the hard
+  line**: the allocation is refused with `QUOTA` before it happens, naming the biggest holder so a script can
+  evict and continue. The run's peak goes into its console as a `memory-peak` log line.
+
+A real heap death (the browser OOM-killing the guest) still reports the #71 message
+`worker ran out of memory — history preserved` and the worker is replaced (§10 rule 6). All handles are disposed
+at run end; a script may call `handle.dispose()` early.
 
 ## 10. Runtime-enforced rules
 

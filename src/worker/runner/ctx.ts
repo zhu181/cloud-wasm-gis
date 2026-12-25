@@ -4,13 +4,14 @@
 // worker enforces checked against one declaration file.
 
 import type { Ctx, MapApi, MapImage, PluginApi } from "../../editor/ctx.d.ts";
-import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
+import type { BBox, FromWorker, LayerPayload, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
+import { createBudgetLedger, type BudgetLedger } from "./budget.ts";
 import { createRunApi } from "./kernel.ts";
 import { scriptHash } from "./tool-adapter.ts";
 import { createLogApi } from "./log.ts";
 import { createPluginApi } from "./plugin-api.ts";
-import { cogLayerPayload, pngLayerPayload } from "./map.ts";
+import { cogLayerPayload, payloadBytes, pngLayerPayload } from "./map.ts";
 import { createOpenEoApi } from "./openeo.ts";
 import { createRasterApi } from "./raster.ts";
 import { createStacApi } from "./stac.ts";
@@ -55,6 +56,8 @@ export interface CtxRunHooks {
  *  or thrown run leaks wasm memory otherwise. */
 export interface CtxAssembly {
   ctx: Ctx;
+  /** The run's total-memory ledger (#70); the worker reports its peak at run end. */
+  budget: BudgetLedger;
   dispose(): void;
 }
 
@@ -85,6 +88,28 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
   };
   const signal = abort.signal;
   const log = createLogApi({ runId: hooks.runId, post: hooks.post });
+  // #70: one ledger per run, counting every byte the worker retains — handles,
+  // COG bytes, tool output and the layer payloads handed to the page. Soft
+  // line 1 GiB (warn once, keep going), hard line 1.5 GiB (refuse before
+  // allocating), both from the resolution.
+  const budget: BudgetLedger = createBudgetLedger({
+    onSoftWarn: (report) => {
+      const biggest = report.entries[0];
+      log.warn(
+        `memory: ${(report.total / 2 ** 30).toFixed(2)} GiB retained — past the ${(report.softLimit / 2 ** 30).toFixed(1)} GiB soft line` +
+          (biggest === undefined
+            ? ""
+            : `; ${biggest.label} holds ${(biggest.bytes / 2 ** 30).toFixed(2)} GiB`),
+        {
+          kind: "memory",
+          total: report.total,
+          softLimit: report.softLimit,
+          hardLimit: report.hardLimit,
+          holders: report.entries.slice(0, 5),
+        },
+      );
+    },
+  });
   const map: MapApi = {
     async addLayer(
       name: string,
@@ -99,7 +124,10 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       },
     ) {
       checkCancel();
-      const request = (payload: ReturnType<typeof pngLayerPayload>, bbox: BBox) => {
+      const request = (payload: LayerPayload, bbox: BBox) => {
+        // #70: the payload is transferred, not freed — the page keeps it for as
+        // long as the layer is on the map, so it counts against the run.
+        budget.reserve(`layer "${name}"`, payloadBytes(payload));
         const layerRequestId = crypto.randomUUID();
         const ack = new Promise<string>((resolve, reject) =>
           hooks.registerLayerAck(layerRequestId, resolve, reject),
@@ -204,6 +232,7 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
     log,
     runId: hooks.runId,
     parentItems,
+    budget,
     ...(hooks.code !== undefined ? { scriptHash: scriptHash(hooks.code) } : {}),
   });
   const ctx: Ctx = {
@@ -220,6 +249,7 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       log,
       signal,
       memoryBudget: DEFAULT_MEMORY_BUDGET,
+      budget,
       backendUrl: hooks.backendUrl ?? null,
       onCleanup: (release) => cleanups.push(release),
       onItemRead: (itemId) => parentItems.add(itemId),
@@ -233,6 +263,7 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
   };
   return {
     ctx,
+    budget,
     dispose() {
       for (const cleanup of cleanups.splice(0)) {
         try {

@@ -8,7 +8,9 @@
 
 import { collectBuffers } from "./protocol.ts";
 import type { ErrorPayload, FromWorker, RunId, StacItem, ToWorker } from "./protocol.ts";
+import { type BudgetLedger, formatBytes } from "./runner/budget.ts";
 import { assembleCtx } from "./runner/ctx.ts";
+import { createLogApi } from "./runner/log.ts";
 import { installDoMParserShim } from "./runner/dom.ts";
 import { CtxError, toCtxError } from "./runner/errors.ts";
 import { compileScript } from "./runner/sandbox.ts";
@@ -138,10 +140,31 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
     run.fitAcks.clear();
   }
 
+  // #70: the peak a run reached goes into its console as a log line, so the
+  // budget is visible in the record without a protocol change. Silent when the
+  // run never reserved anything (most do not).
+  const reportBudget = (ledger: BudgetLedger, run: ActiveRun, once: { done: boolean }): void => {
+    if (once.done || ledger.peak === 0) return;
+    once.done = true;
+    const report = ledger.report();
+    createLogApi({ runId: run.runId, post }).info(
+      `memory: peak ${formatBytes(report.peak)} retained this run`,
+      {
+        kind: "memory-peak",
+        peak: report.peak,
+        softLimit: report.softLimit,
+        hardLimit: report.hardLimit,
+        warned: ledger.warned,
+      },
+    );
+  };
+
   const runScript = async (run: ActiveRun, code: string): Promise<void> => {
     const startedAt = performance.now();
     const stdout: string[] = [];
     let dispose: (() => void) | null = null;
+    let budget: BudgetLedger | null = null;
+    const reportOnce = { done: false };
     try {
       const assembly = assembleCtx({
         runId: run.runId,
@@ -160,10 +183,12 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
         code,
       });
       dispose = () => assembly.dispose();
+      budget = assembly.budget;
       const ctx = assembly.ctx;
       const script = compileScript(code);
       const value = await script(ctx);
       ctx.checkCancel(); // a cancel that landed before the terminal message wins
+      reportBudget(budget, run, reportOnce);
       finish(run, {
         type: "result",
         runId: run.runId,
@@ -199,6 +224,8 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
       // §9/§10 rule 5: raster handles the script left open are freed here, so a
       // long-lived worker does not accumulate wasm memory across runs.
       dispose?.();
+      // A run that ended in an error never reached reportBudget above.
+      if (budget !== null) reportBudget(budget, run, reportOnce);
     }
   };
 

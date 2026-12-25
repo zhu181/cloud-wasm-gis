@@ -156,6 +156,32 @@ fetches ≈ 1.0 s + decode/open ≈ 0.7 s + compute/encode < 0.1 s + transfer
 (a bigger window, a third band, a multi-hundred-MB whole-file `load()`) takes
 the chain out of the budget's scope — that is what openEO (M3) is for.
 
+### 2b. The v1 commitments (#70)
+
+Measured on a **mid-range 4-core laptop** (current stable Chromium, ≥ 16 GB), on two network profiles:
+**broadband** (≥ 50 Mbps, RTT ≤ 50 ms to the S3 origin) and **throttled** (≈ 4 Mbps — a tethered phone or hotel
+Wi-Fi). Every row names its instrument; a row is a *commitment* only where the instrument can be run by CI.
+
+| # | budget | broadband | throttled | instrument | gated? |
+|---|---|---|---|---|---|
+| 1 | cold load → first usable editor | ≤ 2 s | ≤ 4 s | Playwright `load`→ready flag | manual (laptop/phone), CI records |
+| 2 | Run → layer, page-owned share | ≤ 1.5 s | ≤ 1.5 s | `scripts/measure-budget.mjs` (total minus S3 fetch wall clock) | **CI: > 20 % regression fails** |
+| 3 | worker cold start → `ready` | ≤ 1 s | ≤ 1 s | `worker-protocol` ready timestamp | manual, recorded |
+| 4 | interaction frame | ≤ 100 ms with 8 × 512 px layers | same | Playwright trace / devtools FPS | manual, recorded |
+| 5 | memory — soft line | warn at **1 GiB retained** | same | run ledger (#70), `memory` log line | CI (unit + smoke) |
+| 6 | memory — hard line | refuse at **1.5 GiB**, tab alive | same | run ledger, `QUOTA` before allocating | CI (unit) |
+| 7 | project quota | hard **200 MB** (`PROJECT_QUOTA_BYTES`); layer bytes cached only for derived/Artifact layers (#79) | same | `exportProject` / IndexedDB write size | CI (unit) |
+| 8 | phone view | tracked, not gated | — | manual, iPhone-class | not gated in v1 |
+
+Row 5/6 are enforced in the worker itself (docs/ctx-api.md §9): the ledger counts handles, COG bytes, tool output and
+layer payloads **together**, because ten allocations that are each fine can still kill the tab. The soft crossing
+warns once and names the five biggest holders (an evict-and-continue prompt); the hard crossing refuses before
+allocating. A genuine heap death keeps #71's explicit message, `worker ran out of memory — history preserved`.
+
+Row 2 is the only wall-clock number CI can own: the runner's egress is uncontrolled, so CI asserts *no regression*
+against `budget/baseline.json` (> 20 % fails) and the reference machine keeps owning "is it fast" (ADR-0012).
+The baseline must be seeded from a CI run — see `budget/README.md` for why a laptop's number is not comparable.
+
 ## 3. Manual checklist — plugin chain (M2)
 
 Run on the reference machine, same S2 scene as the star chain. Record evidence

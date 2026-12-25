@@ -235,3 +235,17 @@ export function pngLayerPayload(
 ): LayerPayload {
   return { kind: "png", png: renderPng(values, width, height, opts), bbox };
 }
+
+/** Bytes a layer payload retains on the page after the transfer (#70): the
+ *  COG file, the PNG, or a GeoJSON collection's UTF-8 body. Counted by the
+ *  run ledger, because a transferred buffer is still memory the tab holds. */
+export function payloadBytes(payload: LayerPayload): number {
+  switch (payload.kind) {
+    case "cog":
+      return payload.bytes.byteLength;
+    case "png":
+      return payload.png.byteLength;
+    case "geojson":
+      return new TextEncoder().encode(JSON.stringify(payload.fc)).byteLength;
+  }
+}

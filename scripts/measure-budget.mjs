@@ -27,6 +27,9 @@
  * a proxy — useful where the direct route to S3 is throttled, and recorded in
  * the output so a proxied number is never mistaken for a bare-metal one.
  */
+import { isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { chromium } from "@playwright/test";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:4173/";
@@ -115,11 +118,22 @@ const measurement = {
 };
 
 let regression = null;
-if (BASELINE_PATH !== null) {
+// #70: the baseline lives in the repo, so resolve it against the repo root —
+// not the cwd. `cd scripts && node measure-budget.mjs --baseline
+// budget/baseline.json` used to look in scripts/budget/ and silently report
+// "none", which reads exactly like "no baseline committed yet".
+const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const resolvedBaseline =
+  BASELINE_PATH === null
+    ? null
+    : isAbsolute(BASELINE_PATH)
+      ? BASELINE_PATH
+      : resolve(REPO_ROOT, BASELINE_PATH);
+if (resolvedBaseline !== null) {
   const { readFileSync } = await import("node:fs");
   let baseline = null;
   try {
-    baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+    baseline = JSON.parse(readFileSync(resolvedBaseline, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
@@ -157,7 +171,7 @@ if (JSON_OUT) {
     );
   } else if (BASELINE_PATH !== null) {
     console.log(
-      `  vs baseline:         none at ${BASELINE_PATH} — commit this run as the baseline`,
+      `  vs baseline:         none at ${resolvedBaseline} — commit this run as the baseline`,
     );
   }
 }

@@ -31,6 +31,7 @@ function describeCrs(crs: unknown): string {
     return "unknown";
   }
 }
+import type { BudgetLedger } from "./budget.ts";
 import { ensureLib } from "./kernel.ts";
 import { bboxToCrsEnvelope, loadCrs } from "./proj.ts";
 import { HttpRangeSource } from "./range-source.ts";
@@ -49,6 +50,10 @@ export interface RasterRuntime {
   onCleanup?: (release: () => void) => void;
   /** A script read an item's bytes (#76 provenance: the tool item's parents). */
   onItemRead?: (itemId: string) => void;
+  /** The run's total-memory ledger (#70). When present, every retained
+   *  allocation registers here as well as in its own local cap — so ten
+   *  handles that are each fine can still exceed the budget together. */
+  budget?: BudgetLedger | undefined;
 }
 
 export interface WindowQuery {
@@ -64,6 +69,8 @@ interface HandleRecord {
   reader: GeoTiffReader;
   /** Bytes this handle counts against the memory budget (§9). */
   cost: number;
+  /** Releases the handle's share of the run ledger (#70). */
+  release?: (() => void) | undefined;
   disposed: boolean;
 }
 
@@ -425,12 +432,14 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
     record.disposed = true;
     live.delete(record);
     liveBytes -= record.cost;
+    record.release?.();
     record.reader.free();
   };
 
   rt.onCleanup?.(() => {
     for (const record of [...live]) {
       record.disposed = true;
+      record.release?.();
       record.reader.free();
     }
     live.clear();
@@ -772,7 +781,10 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         transform: Float64Array.from(reader.geo_transform()),
         dispose: () => release(handle),
       };
-      const record: HandleRecord = { reader, cost, disposed: false };
+      // #70: the run ledger counts this handle too. Reserved after the local
+      // cap passed, and its release rides on dispose/run end.
+      const releaseBudget = rt.budget?.reserve(`raster handle ${width}x${height}`, cost);
+      const record: HandleRecord = { reader, cost, release: releaseBudget, disposed: false };
       handles.set(handle, record);
       live.add(record);
       liveBytes += cost;
