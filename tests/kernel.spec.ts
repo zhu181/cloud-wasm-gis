@@ -75,9 +75,16 @@ test("a guest tool runs over the wire and answers on stdout", async ({ page }) =
       'ctx.log.info("stats:" + result.stdout.join(""));\n',
   );
 
-  await expect(log).toContainText('stats:{"report"', { timeout: 180_000 });
-  await expect(log).toContainText('\\"mean\\":2.5');
-  await expect(log).toContainText('\\"max\\":4.0');
+  // The guest prints one JSON object: { path, report } — the report is a JSON
+  // *string*, so it is parsed rather than substring-matched. The numbers are
+  // the test COG's (values 1..4: mean 2.5, max 4.0, 4 cells).
+  await expect(log).toContainText('stats:{"path":', { timeout: 180_000 });
+  const line = await log.evaluate((element) => element.textContent ?? "");
+  const match = line.match(/stats:(\{.*\})/);
+  expect(match, `no stats: line in ${line}`).not.toBeNull();
+  const stdout = JSON.parse(match![1]!) as { path: string; report: string };
+  expect(stdout.path).toBe("/work/raster_summary_stats.csv");
+  expect(JSON.parse(stdout.report)).toMatchObject({ count: 4, mean: 2.5, max: 4.0 });
   await expect(page.getByTestId("run-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
