@@ -63,14 +63,14 @@ test("a guest tool runs over the wire and answers on stdout", async ({ page }) =
   await page.goto("/");
   const log = await runScript(
     page,
-    // The generic tool() surface: bytes in /work, CLI flags, stdout out. A
-    // wrong wasm would fail the guest call; a wrong harvest would be empty.
+    // The generic tool() surface (#76): manifest params in, argv + /work files
+    // out. A wrong wasm would fail the guest call; a wrong harvest would be
+    // empty. `output` is injected by the adapter (the manifest declares one).
     `const bin = atob("${COG_BASE64}");\n` +
       "const bytes = new Uint8Array(bin.length);\n" +
       "for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);\n" +
       'const result = await ctx.run.tool("raster_summary_stats", {\n' +
-      '  args: ["--input=/work/in.tif"],\n' +
-      '  input: { "in.tif": bytes.buffer },\n' +
+      "  input: bytes.buffer,\n" +
       "});\n" +
       'ctx.log.info("stats:" + result.stdout.join(""));\n',
   );

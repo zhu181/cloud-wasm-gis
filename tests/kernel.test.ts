@@ -147,6 +147,18 @@ describe("ctx.run.tool — the manifest adapter (#76)", () => {
     expect(calls[1]!.args.filter((arg) => arg.startsWith("--output"))).toHaveLength(1);
   });
 
+  it("injects an output path whose extension follows the manifest's dataKind", async () => {
+    const { calls, load } = fakeKernel(() => ok());
+    const api = createRunApi(runtime(), { load });
+
+    // raster output -> .tif; a summary report (dataKind table) -> .csv.
+    await api.tool("reproject_raster", { input: new ArrayBuffer(4), epsg: 3857 });
+    await api.tool("raster_summary_stats", { input: new ArrayBuffer(4) });
+
+    expect(calls[0]!.args).toContain("--output=/work/reproject_raster.tif");
+    expect(calls[1]!.args).toContain("--output=/work/raster_summary_stats.csv");
+  });
+
   it("throws EMPTY_RESULT when a file-producing tool harvests nothing", async () => {
     const { load } = fakeKernel(() => ({ exitCode: 0, stdout: ["ok, 0 features"], files: {} }));
     const api = createRunApi(runtime(), { load });

@@ -41,10 +41,12 @@ export function catalogueIds(): string[] {
 export const MANIFEST_VERSION = TOOL_CATALOGUE_VERSION;
 
 /** File extension for a param the manifest declares as an input, so the bytes
- *  land in /work with a name the guest's reader recognises. */
-function extensionFor(param: CatalogueParam): string {
+ *  land in /work with a name the guest's reader recognises. Also used for the
+ *  injected output path: a summary report is .json/.csv, a raster is .tif. */
+export function extensionFor(param: CatalogueParam): string {
   switch (param.dataKind) {
     case "raster":
+    case "file": // an untyped artifact: the catalogue's generic case (187 tools)
       return ".tif";
     case "vector":
       return ".geojson";
@@ -54,6 +56,8 @@ function extensionFor(param: CatalogueParam): string {
       return ".txt";
     case "json":
       return ".json";
+    case "lidar":
+      return ".las";
     default:
       return ".bin";
   }
@@ -259,6 +263,23 @@ export function isFileProducing(entry: CatalogueEntry): boolean {
 export function outputParam(entry: CatalogueEntry): string | undefined {
   if (entry.outputs !== undefined && entry.outputs.length > 0) return entry.outputs[0];
   return entry.params.some((param) => param.name === "output") ? "output" : undefined;
+}
+
+/** The manifest entry for the tool's output param, so the injected path carries
+ *  the extension the guest expects (.tif for a raster, .json/.csv for a report). */
+export function outputManifestParam(entry: CatalogueEntry): CatalogueParam | undefined {
+  const name = outputParam(entry);
+  if (name === undefined) return undefined;
+  return entry.params.find((param) => param.name === name);
+}
+
+/** The extension an injected output path should carry. A manifest that declares
+ *  no dataKind for its output (the common case: a raster tool) keeps the
+ *  historical .tif default; a declared kind follows it, so a report is .csv. */
+export function outputExtensionFor(entry: CatalogueEntry): string {
+  const param = outputManifestParam(entry);
+  if (param === undefined || param.dataKind === undefined) return ".tif";
+  return extensionFor(param);
 }
 
 export function hasFlag(args: readonly string[], name: string): boolean {

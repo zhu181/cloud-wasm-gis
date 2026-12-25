@@ -97,9 +97,23 @@ const result = await ctx.run.rasterCalculator({
 });
 ctx.log.info(\`calculator: \${result.bytes} bytes of COG\`);
 
-// The COG goes straight onto the map: one layer, the kernel's own bytes,
-// with the tool's item so the layer keeps processed_by provenance.
-await ctx.map.addLayer("NDVI (kernel)", result.data, { item: result.item });
+// The calculator hands back a COG (f64, lossless) — read it back through the
+// raster handle so the layer is drawn the same way any other window is: deck.gl
+// refuses non-unsigned sample formats, so a raw f64 COG cannot go to addLayer
+// (ctx-api §3). The handle also gives the kernel's own stats for the log.
+const handle = await ctx.raster.open(result.data);
+const ndvi = ctx.raster.readBand(handle, 0);
+const stats = ctx.raster.stats(handle, 0);
+ctx.log.info(
+  \`ndvi: \${handle.width}×\${handle.height}, mean \${stats.mean.toFixed(3)}, \${stats.valid} valid\`,
+);
+const layerId = await ctx.map.addLayer(
+  "NDVI (kernel)",
+  { values: ndvi, width: handle.width, height: handle.height },
+  { bbox: red.bbox, palette: "ndvi", item: result.item },
+);
+handle.dispose();
+ctx.log.info(\`layer \${layerId}\`);
 return result.item;
 `;
 

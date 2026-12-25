@@ -25,6 +25,7 @@ import {
   enforceCaps,
   hasFlag,
   isFileProducing,
+  outputExtensionFor,
   outputParam,
   translateParams,
 } from "./tool-adapter.ts";
@@ -314,8 +315,9 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
       const producing = isFileProducing(entry);
       if (producing) {
         const output = outputParam(entry);
-        if (output !== undefined && !hasFlag(args, output))
-          args.push(`--${output}=/work/${id}.tif`);
+        if (output !== undefined && !hasFlag(args, output)) {
+          args.push(`--${output}=/work/${id}${outputExtensionFor(entry)}`);
+        }
       }
       const result = await invoke(id, args, input);
       if (producing)
