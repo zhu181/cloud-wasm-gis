@@ -32,3 +32,6 @@ npm-debug.log*
 
 # Optional local backend pointer (docs/thin-backend.md §4) — never committed
 /public/config.json
+
+# The plugin template builds into target/; the module itself is committed.
+examples/plugin-template/target/

@@ -153,6 +153,8 @@ retired; the service binding is the backend's only public path.
   [`docs/acceptance.md`](docs/acceptance.md) acceptance checklist and evidence log ·
   [`docs/thin-backend.md`](docs/thin-backend.md) the optional backend ·
   [`docs/openeo-device-login.md`](docs/openeo-device-login.md) the M3 login ·
+  [`docs/plugin-authoring.md`](docs/plugin-authoring.md) writing a `.wasm` plugin
+  ([`examples/plugin-template/`](examples/plugin-template/)) ·
   [`docs/design/`](docs/design/) the design set (prototype, run rail, AI integration).
 - Glossary — [`GLOSSARY.md`](GLOSSARY.md), the shared vocabulary the docs and the code use.
 

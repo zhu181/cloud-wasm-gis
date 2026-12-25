@@ -13,6 +13,7 @@ import {
 
 import { forgetJob, isStoredJob, loadJobs, rememberJob, type StoredJob } from "./jobs.ts";
 import { createJobPoller, isSettled, type JobStatus } from "./jobsPolling.ts";
+import type { PluginIdentity } from "./plugins.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
@@ -218,7 +219,7 @@ export default function App() {
   // How the previous run settled, for the Run bar's sentence. The duration
   // arrives in the worker's own message; the counts are read live at render.
   const [lastRun, setLastRun] = useState<RunResult | null>(null);
-  const [plugins, setPlugins] = useState<string[]>([]);
+  const [plugins, setPlugins] = useState<PluginIdentity[]>([]);
   const [hasToken, setHasToken] = useState(false);
   // Job ids submitted from this browser (ADR-0015): memory of the id, nothing else.
   const [jobs, setJobs] = useState<StoredJob[]>(loadJobs);
@@ -802,9 +803,13 @@ export default function App() {
     return runId;
   }
 
-  function addPlugin(name: string, wasm: ArrayBuffer): void {
-    workerRef.current?.addPlugin(name, wasm);
-    setPlugins((prev) => (prev.includes(name) ? prev : [...prev, name]));
+  function addPlugin(identity: PluginIdentity, wasm: ArrayBuffer): void {
+    workerRef.current?.addPlugin(identity.name, wasm);
+    setPlugins((prev) =>
+      prev.some((plugin) => plugin.name === identity.name)
+        ? prev.map((plugin) => (plugin.name === identity.name ? identity : plugin))
+        : [...prev, identity],
+    );
   }
 
   function handleBbox(next: BBox): void {
