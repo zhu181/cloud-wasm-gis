@@ -73,6 +73,10 @@ jobs:
             Built from ${{ github.event.pull_request.head.sha }} — this is the artifact `deploy` would publish.
 
   deploy:
+    # #84: the public origin is written only by a push to main. Without this
+    # guard, adding `pull_request:` above would have run the production deploy
+    # on every PR — a preview (job `preview`) is a separate Worker on purpose.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
