@@ -222,12 +222,16 @@ describe("run history caps (#79)", () => {
   });
 });
 
-describe("compatibility", () => {
-  test("refuses a newer schema by name and accepts this one", () => {
-    expect(projectCompatibilityError({ schemaVersion: PROJECT_SCHEMA_VERSION })).toBeNull();
-    expect(projectCompatibilityError({ schemaVersion: 2 })).toContain("schemaVersion 2");
-    expect(projectCompatibilityError({})).toContain("no schemaVersion");
-    expect(projectCompatibilityError("nope")).toContain("not a project");
+describe("compatibility (#84)", () => {
+  test("accepts this schema, opens a newer one read-only, refuses the rest", () => {
+    expect(projectCompatibilityError({ schemaVersion: PROJECT_SCHEMA_VERSION }).message).toBeNull();
+    const newer = projectCompatibilityError({ schemaVersion: 2 });
+    expect(newer.message).toContain("schemaVersion 2");
+    // #84: a newer file is readable (its script and layers are a subset this
+    // build understands) but must never be written back by this build.
+    expect(newer.readOnly).toBe(true);
+    expect(projectCompatibilityError({}).message).toContain("no schemaVersion");
+    expect(projectCompatibilityError("nope").message).toContain("not a project");
   });
 });
 
@@ -291,16 +295,18 @@ describe(".cwgp file (#78)", () => {
     expect([...file.subarray(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04]);
   });
 
-  test("refuses a non-zip, a zip with no manifest, and a newer schema — each with a sentence", () => {
+  test("refuses a non-zip and a zip with no manifest; opens a newer schema read-only", () => {
     expect(readProjectFile(new Uint8Array([1, 2, 3]))).toMatchObject({ ok: false });
 
     const bare = writeProjectFile(buildSnapshot(input()), new Map());
     expect(readProjectFile(bare).ok).toBe(true);
 
+    // #84: a newer file opens, flagged read-only — refusing it would throw
+    // away a project the newer build can still write.
     const newer = { ...buildSnapshot(input()), schemaVersion: 2 };
     const result = readProjectFile(writeProjectFile(newer, new Map()));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain("newer build");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.readOnly).toBe(true);
   });
 
   test("a manifest naming a missing blob loads as a partial project, not a failure", () => {

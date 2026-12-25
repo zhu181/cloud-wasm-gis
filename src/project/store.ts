@@ -177,7 +177,7 @@ export async function loadProject(): Promise<{
       if (row === undefined) return null;
       // A row this build cannot read is treated as no project at all: guessing
       // at a newer snapshot would drop fields its author wrote.
-      if (projectCompatibilityError(row.snapshot) !== null) return null;
+      if (projectCompatibilityError(row.snapshot).message !== null) return null;
       const blobStore = tx.objectStore(BLOBS_STORE);
       const blobs = new Map<string, ArrayBuffer>();
       for (const layer of row.snapshot.layers) {

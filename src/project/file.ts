@@ -49,7 +49,9 @@ export function writeProjectFile(
   return zipSync(entries, mtime === undefined ? { level: 6 } : { level: 6, mtime });
 }
 
-export type ReadProjectResult = { ok: true; project: LoadedProject } | { ok: false; error: string };
+export type ReadProjectResult =
+  | { ok: true; project: LoadedProject; readOnly: boolean }
+  | { ok: false; error: string };
 
 /**
  * Read a `.cwgp` file.
@@ -76,8 +78,10 @@ export function readProjectFile(bytes: Uint8Array): ReadProjectResult {
   } catch {
     return { ok: false, error: `this project's ${MANIFEST_ENTRY} is not valid JSON` };
   }
-  const incompatibility = projectCompatibilityError(manifest);
-  if (incompatibility !== null) return { ok: false, error: incompatibility };
+  const compatibility = projectCompatibilityError(manifest);
+  if (compatibility.message !== null && !compatibility.readOnly) {
+    return { ok: false, error: compatibility.message };
+  }
   const snapshot = manifest as ProjectSnapshot;
 
   const blobs = new Map<string, ArrayBuffer>();
@@ -89,7 +93,10 @@ export function readProjectFile(bytes: Uint8Array): ReadProjectResult {
     // layer's bytes stay valid once `entries` is collected.
     blobs.set(blobPath(layer.id), data.slice().buffer);
   }
-  return { ok: true, project: { snapshot, blobs } };
+  // #84: a file from a newer build opens, with `readOnly` set, so the page can
+  // refuse to autosave it over. The snapshot's own fields are what this build
+  // understands; anything it did not understand was ignored on parse.
+  return { ok: true, project: { snapshot, blobs }, readOnly: compatibility.readOnly };
 }
 
 /** `3.2 MiB` for the import dialog; local so this module stays dependency-free. */

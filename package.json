@@ -1,6 +1,6 @@
 {
   "name": "cloud-wasm-gis",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Sentinel-2 → COG → NDVI in the browser: a WASM GIS prototype with no backend and no API key.",
   "homepage": "https://gis.zhu12345.us.ci/",

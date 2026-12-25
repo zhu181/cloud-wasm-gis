@@ -307,33 +307,62 @@ export function projectFileName(now = new Date()): string {
 }
 
 /**
- * True when a manifest is a project this build can open.
+ * True when a manifest is a project this build can open — exactly at
+ * `PROJECT_SCHEMA_VERSION`, or one *newer* (read-only, #84): a newer build's
+ * file is a superset of this one, so its script and layers are still readable;
+ * refusing it outright would be worse than the read-only open.
  *
- * Deliberately strict: a newer `schemaVersion` is refused with a message that
- * names the version, because silently dropping fields a newer build wrote is
- * how a project loses its layers.
+ * Deliberately strict about the *required* fields, because silently opening a
+ * manifest that lacks them is how a project loses its layers. Unknown
+ * additional fields are ignored rather than fatal — they are what a newer
+ * build wrote and this one cannot interpret.
  */
 export function isProjectManifest(value: unknown): value is ProjectSnapshot {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<ProjectSnapshot>;
   return (
-    candidate.schemaVersion === PROJECT_SCHEMA_VERSION &&
+    typeof candidate.schemaVersion === "number" &&
     typeof candidate.script === "string" &&
     Array.isArray(candidate.layers) &&
     Array.isArray(candidate.runs)
   );
 }
 
-/** The refusal for a file this build cannot open; `null` when it can. */
-export function projectCompatibilityError(manifest: unknown): string | null {
-  if (typeof manifest !== "object" || manifest === null) return "this file is not a project";
+/**
+ * Why a file cannot be *written* back as-is, or `null` when it can. #84 pins
+ * the one exception: a file from a newer build opens **read-only** with a
+ * warning, because dropping the fields it wrote is how a project loses its
+ * layers.
+ */
+export interface Compatibility {
+  /** The message the UI shows (import notice, gallery row). */
+  message: string | null;
+  /** A newer-schemaVersion file: readable, never autosaved over (#84). */
+  readOnly: boolean;
+}
+
+/** Classify a manifest this build just read. */
+export function projectCompatibilityError(manifest: unknown): Compatibility {
+  if (typeof manifest !== "object" || manifest === null) {
+    return { message: "this file is not a project", readOnly: false };
+  }
   const version = (manifest as { schemaVersion?: unknown }).schemaVersion;
-  if (typeof version !== "number") return "this file has no schemaVersion";
+  if (typeof version !== "number") {
+    return { message: "this file has no schemaVersion", readOnly: false };
+  }
   if (version > PROJECT_SCHEMA_VERSION) {
-    return `this project was saved by a newer build (schemaVersion ${version}); this build reads ${PROJECT_SCHEMA_VERSION}`;
+    return {
+      message:
+        `this project was saved by a newer build (schemaVersion ${version}); this build reads ` +
+        `${PROJECT_SCHEMA_VERSION}. It is open read-only: edit or export it to make a writable copy.`,
+      readOnly: true,
+    };
   }
   if (version < PROJECT_SCHEMA_VERSION) {
-    return `this project is from an older schema (schemaVersion ${version}) that no build can migrate`;
+    return {
+      message: `this project is from an older schema (schemaVersion ${version}) that no build can migrate`,
+      readOnly: false,
+    };
   }
-  return null;
+  return { message: null, readOnly: false };
 }

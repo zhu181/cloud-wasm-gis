@@ -6,6 +6,26 @@
 // stubs — because the whole point is that the browser's own storage agrees
 // with what the page wrote.
 import { expect, test, type Page } from "@playwright/test";
+import { writeProjectFile } from "../src/project/file.ts";
+import { buildSnapshot } from "../src/project/schema.ts";
+
+/** A `.cwgp` a *newer* build would write: one schemaVersion ahead, plus a
+ *  field this build has never heard of (#84's read-only open). */
+function newerProjectFile(): Buffer {
+  const snapshot = buildSnapshot({
+    script: "// saved by a newer build\nlet fromTheFuture = 42;",
+    sample: false,
+    aoi: null,
+    basemap: "esri",
+    layers: [],
+    runs: [],
+    jobs: [],
+    tools: [],
+    backend: null,
+  });
+  const newer = { ...snapshot, schemaVersion: 2, futureField: "this build cannot interpret it" };
+  return Buffer.from(writeProjectFile(newer, new Map(), Date.UTC(1980, 0, 1)));
+}
 
 /** Replace the editor's text the way a user would (kernel.spec.ts's approach). */
 async function editScript(page: Page, text: string): Promise<void> {
@@ -78,4 +98,35 @@ test("importing a non-project file fails with a sentence, not a crash", async ({
     buffer: Buffer.from("hello"),
   });
   await expect(page.getByTestId("project-notice")).toContainText("not a zip archive");
+});
+
+test("a newer project opens read-only, and a reload does not lose it (#84)", async ({ page }) => {
+  await page.goto("/");
+  // Start from no stored project, so what appears is the import, not autosave.
+  await page.evaluate(() => indexedDB.deleteDatabase("cloud-wasm-gis"));
+  await page.reload();
+  await expect(page.getByTestId("project-panel")).toBeVisible();
+
+  await page.getByTestId("import-project").setInputFiles({
+    name: "from-the-future.cwgp",
+    mimeType: "application/zip",
+    buffer: newerProjectFile(),
+  });
+
+  // The script is readable — the file opened instead of being refused.
+  await expect(page.getByTestId("script-editor")).toContainText("saved by a newer build");
+  await expect(page.getByTestId("project-notice")).toContainText("read-only");
+  await expect(page.getByTestId("project-readonly")).toContainText("Autosave is off");
+
+  // Nothing was written: a reload finds no stored project, so the page opens
+  // on its sample rather than on a half-written copy of the newer file.
+  await page.waitForTimeout(2500); // longer than the 2 s autosave debounce
+  await page.reload();
+  await expect(page.getByTestId("project-panel")).toBeVisible();
+  // No stored project, so no restore notice — and not the newer file's either,
+  // which would mean it had been autosaved.
+  await expect(page.getByTestId("project-notice")).toHaveCount(0);
+  await expect(page.getByTestId("project-readonly")).toHaveCount(0);
+  // The editor is back on the sample, not on the read-only file.
+  await expect(page.getByTestId("script-editor")).not.toContainText("saved by a newer build");
 });

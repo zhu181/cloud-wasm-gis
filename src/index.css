@@ -66,6 +66,13 @@ header {
   font-size: 0.8125rem;
 }
 
+/* The app's semver (ADR-0020), quieter than the proposition it trails. */
+.version {
+  margin-left: 0.5rem;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The header's outbound links, right-aligned where the milestone chips were.
    The References popover hangs from the row's end so it never widens the page:
    `max-width` is bounded by the viewport, not by the header's content. */

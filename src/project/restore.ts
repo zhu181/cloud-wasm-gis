@@ -96,6 +96,10 @@ export interface ProjectSource {
   backend: () => string | null;
   /** The tool ids the catalogue validated for the current script. */
   tools: () => { id: string; catalogueVersion: string }[];
+  /** #84: a project file from a newer build is open read-only. The autosaver
+   *  asks this before writing, so a newer file's fields are never dropped by
+   *  this build's save. */
+  readOnly?: () => boolean;
 }
 
 /** Build the snapshot the saver would write right now, or `null` pre-boot. */
@@ -124,6 +128,9 @@ export function createProjectSaver(
 ): Autosaver {
   return new Autosaver(
     () => {
+      // Read-only (#84): the newer file's fields would be dropped by this
+      // build's snapshot, so the saver writes nothing at all.
+      if (source.readOnly?.() === true) return null;
       const snapshot = buildCurrentSnapshot(source);
       const blobs = new Map<string, ArrayBuffer>();
       for (const { layer, bytes } of source.layers()) {

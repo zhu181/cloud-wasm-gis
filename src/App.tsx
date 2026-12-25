@@ -139,6 +139,8 @@ const references = [
 function ProjectPanel(props: {
   notice: string | null;
   quotaWarn: boolean;
+  /** #84: a newer-build file is open; autosave is off until Export. */
+  readOnly: boolean;
   onExport: () => void;
   onImport: (file: File) => void;
 }) {
@@ -175,6 +177,12 @@ function ProjectPanel(props: {
       {props.notice !== null ? (
         <p className="muted" data-testid="project-notice">
           {props.notice}
+        </p>
+      ) : null}
+      {props.readOnly ? (
+        <p className="muted" data-testid="project-readonly">
+          Read-only: this project was saved by a newer build. Autosave is off — Export to make a
+          writable copy this build understands.
         </p>
       ) : null}
       {props.quotaWarn ? (
@@ -243,6 +251,11 @@ export default function App() {
   const [restored, setRestored] = useState(false);
   // The restore notice (one line in the rail) and the quota warning (#78).
   const [projectNotice, setProjectNotice] = useState<string | null>(null);
+  // #84: a project file from a newer build is open read-only. The autosaver
+  // reads this through a ref (it is built once) and writes nothing while it
+  // is set — autosaving would drop the fields that build wrote.
+  const [projectReadOnly, setProjectReadOnly] = useState(false);
+  const projectReadOnlyRef = useRef(false);
   const [quotaWarn, setQuotaWarn] = useState(false);
   // What the Explorer last asked for; a drawn box re-runs this, not the default.
   const [search, setSearch] = useState<SearchParams>(DEFAULT_SEARCH);
@@ -502,6 +515,7 @@ export default function App() {
     const source: ProjectSource = {
       script: () => codeRef.current,
       sample: () => codeRef.current === SAMPLE_SCRIPT,
+      readOnly: () => projectReadOnlyRef.current,
       aoi: () => bboxRef.current,
       basemap: () => basemapRef.current,
       layers: () =>
@@ -914,12 +928,19 @@ export default function App() {
       return;
     }
     const { snapshot, blobs } = read.project;
-    // The file becomes the one project: write it first, so a reload after a
-    // failed apply still opens it, then apply it to the live page.
-    const saved = await saveProject(snapshot, blobs);
-    if (saved === null) {
-      setProjectNotice("the browser refused to store the project (private mode?)");
-      return;
+    // #84: a newer file is open read-only, so it is not written to storage at
+    // all — a reload would otherwise reopen the older project and look like
+    // data loss. The notice says so.
+    setProjectReadOnly(read.readOnly);
+    projectReadOnlyRef.current = read.readOnly;
+    if (!read.readOnly) {
+      // The file becomes the one project: write it first, so a reload after a
+      // failed apply still opens it, then apply it to the live page.
+      const saved = await saveProject(snapshot, blobs);
+      if (saved === null) {
+        setProjectNotice("the browser refused to store the project (private mode?)");
+        return;
+      }
     }
     setCode(snapshot.script);
     setBbox(snapshot.aoi);
@@ -968,7 +989,11 @@ export default function App() {
       if (layer.kind === "png") URL.revokeObjectURL(layer.url);
     }
     setLayers(rebuilt);
-    setProjectNotice(`imported: ${describeProject(snapshot)}`);
+    setProjectNotice(
+      read.readOnly
+        ? `opened read-only (newer schema): ${describeProject(snapshot)} — Export to make a writable copy`
+        : `imported: ${describeProject(snapshot)}`,
+    );
   }
 
   function removeLayer(layerId: string): void {
@@ -1089,6 +1114,10 @@ export default function App() {
         <h1>Cloud WASM GIS</h1>
         <p className="proposition">
           Sentinel-2 → COG → NDVI, in your browser. No backend, no API key.
+          {/* ADR-0020: the app's semver, so a bug report can name the build. */}
+          <span className="version" data-testid="app-version">
+            v{__APP_VERSION__}
+          </span>
         </p>
         <div className="header-links" data-testid="header-links">
           <a href="https://github.com/zhu181/cloud-wasm-gis" target="_blank" rel="noreferrer">
@@ -1226,6 +1255,7 @@ export default function App() {
             <ProjectPanel
               notice={projectNotice}
               quotaWarn={quotaWarn}
+              readOnly={projectReadOnly}
               onExport={exportProject}
               onImport={(file) => void importProject(file)}
             />

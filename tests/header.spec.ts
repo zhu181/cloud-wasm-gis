@@ -30,6 +30,9 @@ test("the header carries GitHub, API and a closed References popover", async ({ 
   const consoleErrors = collectErrors(page);
   await page.goto("/");
 
+  // ADR-0020: the build names itself, so a bug report can say which one.
+  await expect(page.getByTestId("app-version")).toHaveText(/^v\d+\.\d+\.\d+/);
+
   const header = page.getByTestId("header-links");
   await expect(header.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", GITHUB);
   await expect(header.getByRole("link", { name: "API" })).toHaveAttribute("href", API);
