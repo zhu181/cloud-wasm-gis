@@ -678,6 +678,25 @@ header {
   color: var(--ok);
 }
 
+/* #73: an unreadable asset lists, marked — the row keeps its place in the
+   list and loses only its click affordance. */
+.badge-warn {
+  color: var(--danger);
+}
+
+.row.stac.unreachable {
+  cursor: not-allowed;
+}
+
+.row.stac.unreachable .row-title,
+.row.stac.unreachable .row-meta {
+  opacity: 0.6;
+}
+
+.reach-note {
+  margin: 0.25rem 0 0.5rem;
+}
+
 .badge-stac {
   color: var(--accent);
 }

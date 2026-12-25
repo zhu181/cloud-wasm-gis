@@ -77,6 +77,7 @@ interface StacApi {
     collections?: string[];                 // default ["sentinel-2-c1-l2a"]
     limit?: number;                         // default 20, max 100
     query?: Record<string, unknown>;        // e.g. { "eo:cloud_cover": { lt: 20 } }
+    sortby?: { field: string; direction: "asc" | "desc" }[];   // catalogue ordering (#74)
     cursor?: string;
   }): Promise<ItemCollection>;
 

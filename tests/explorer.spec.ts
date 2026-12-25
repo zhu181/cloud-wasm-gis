@@ -117,3 +117,28 @@ test("out-of-range values are corrected where the user can see them", async ({ p
 
   expect(consoleErrors).toEqual([]);
 });
+
+// #74: the search controls are real controls — a preset writes both dates, and
+// a sort choice is visible and retained (the generated script carries it).
+test("a quick date range fills both dates, and the sort stays chosen", async ({ page }) => {
+  const consoleErrors = collectErrors(page);
+  await page.goto("/");
+
+  await page.getByTestId("explorer-preset-30d").click();
+  const from = page.getByTestId("explorer-from");
+  const to = page.getByTestId("explorer-to");
+  await expect(from).not.toHaveValue("");
+  await expect(to).not.toHaveValue("");
+  // A preset is a complete range: no date error can survive it.
+  await expect(page.getByTestId("explorer-date-error")).toHaveCount(0);
+
+  const sort = page.getByTestId("explorer-sort");
+  await expect(sort).toHaveValue("cloud");
+  await sort.selectOption("date-desc");
+  await expect(sort).toHaveValue("date-desc");
+
+  // Paging is honest about having nothing to page: no search has run yet.
+  await expect(page.getByTestId("explorer-next")).toBeDisabled();
+
+  expect(consoleErrors).toEqual([]);
+});

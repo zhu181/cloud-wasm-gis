@@ -88,8 +88,19 @@ export function normalizeStacItem(feature: Record<string, unknown>): StacItem {
 export function resolveAssetHref(item: StacItem, key: string): string {
   const href = item.assets?.[key]?.href;
   if (!href) throw notFound(`asset "${key}" not found on item ${item.id}`);
+  // #73: a scheme the page cannot fetch is an actionable answer, not a
+  // transport failure buried in a NETWORK error.
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href.trim())?.[1]?.toLowerCase();
+  if (scheme !== undefined && scheme !== "http" && scheme !== "https") {
+    throw invalidInput(
+      `asset "${key}" of ${item.id} uses the ${scheme}:// scheme, which the browser cannot read`,
+      `the item still lists; pick a COG/GeoTIFF asset served over https${scheme === "s3" ? " — or reach it through the optional backend" : ""}`,
+    );
+  }
   return href;
 }
+
+const RASTER_EXTENSION = /\.(tif|tiff)(\?|#|$)/i;
 
 /** "visual" | first raster (COG) asset — the docs/ctx-api.md §3 default. */
 export function defaultRasterAsset(item: StacItem): string | undefined {
@@ -97,9 +108,44 @@ export function defaultRasterAsset(item: StacItem): string | undefined {
   if (assets.visual) return "visual";
   for (const [key, asset] of Object.entries(assets)) {
     const href = asset?.href ?? "";
-    if (/\.(tif|tiff)(\?|#|$)/i.test(href) || (asset?.type ?? "").includes("geotiff")) return key;
+    if (RASTER_EXTENSION.test(href) || (asset?.type ?? "").includes("geotiff")) return key;
   }
   return undefined;
+}
+
+/** Why an href cannot be fetched from a page (or null when it can) — #73: an
+ *  item whose asset is unreadable stays in the results, marked, never
+ *  silently dropped. Two ways to be unreadable without a request: a scheme
+ *  the browser cannot read (`s3://`, `gs://`) and a format this v1 does not
+ *  promise. Non-CORS HTTPS is the third, and it cannot be known before a
+ *  request, so it surfaces as a NETWORK error on the read itself
+ *  (raster-network.test.ts pins that message). */
+export function unreadableReason(href: string, type?: string): string | null {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href.trim())?.[1]?.toLowerCase();
+  if (scheme !== undefined && scheme !== "http" && scheme !== "https") {
+    return `uses the ${scheme}:// scheme, which the browser cannot read`;
+  }
+  const isRaster = RASTER_EXTENSION.test(href) || (type ?? "").includes("geotiff");
+  if (!isRaster) return "is not a COG/GeoTIFF, the only raster format v1 reads";
+  return null;
+}
+
+/** Whether this item can become a layer in the browser, and why not (#73).
+ *  Reaching past COG/GeoTIFF (vectors, Zarr, PMTiles, FlatGeobuf, 3D) is an
+ *  extension point, not a failure — the item still lists, it just says so. */
+export function layerReachability(
+  item: StacItem,
+): { readable: true } | { readable: false; reason: string } {
+  const key = defaultRasterAsset(item);
+  if (key === undefined) {
+    return {
+      readable: false,
+      reason: "has no COG/GeoTIFF asset — only rasters can become layers in v1",
+    };
+  }
+  const asset = item.assets[key]!;
+  const reason = unreadableReason(asset.href, asset.type);
+  return reason === null ? { readable: true } : { readable: false, reason };
 }
 
 /** STAC datetime stays lenient in the contract (docs/ctx-api.md §2 accepts an
@@ -136,6 +182,11 @@ export function createStacApi(rt: StacRuntime): StacApi {
       };
       if (q.datetime !== undefined) body.datetime = normalizeDatetime(q.datetime);
       if (q.query !== undefined) body.query = q.query;
+      if (q.sortby !== undefined) {
+        // #74: ordering is the catalogue's job, so the panel shows the same
+        // order the script asked for instead of re-sorting client-side.
+        body.sortby = q.sortby.map(({ field, direction }) => ({ field, direction }));
+      }
       if (q.cursor !== undefined) {
         // Opaque cursor: a JSON body-merge cursor from a previous page, or a
         // plain stac-server page token as a fallback.
@@ -186,6 +237,10 @@ export function createStacApi(rt: StacRuntime): StacApi {
         matched: payload.context?.matched ?? items.length,
         ...(next !== undefined ? { next } : {}),
       };
+      // #73: an unreadable asset is never silent — the item lists with the
+      // reason, so the results panel disables add-as-layer instead of failing
+      // on click. `unreadable` counts them for the panel's summary line.
+      const unreadable = items.filter((item) => !layerReachability(item).readable).length;
       // Results panel bridge (M1): the shell renders stac-result rows from
       // this log entry, so a script's search is visible without any protocol
       // change. A dedicated `results` message is the M2 shape.
@@ -193,6 +248,7 @@ export function createStacApi(rt: StacRuntime): StacApi {
         kind: "stac-items",
         items,
         matched: result.matched,
+        unreadable,
         ...(result.next === undefined ? {} : { next: result.next }),
       });
       return result;

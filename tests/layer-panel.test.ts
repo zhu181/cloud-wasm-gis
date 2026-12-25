@@ -204,3 +204,69 @@ describe("layer export buttons", () => {
     );
   });
 });
+
+describe("StacResults reachability (#73)", () => {
+  /** A scene the browser can read. */
+  function readableScene(): StacItem {
+    return {
+      type: "Feature",
+      id: "S2B_33UUP_readable",
+      collection: "sentinel-2-l2a",
+      bbox: [10, 49, 11, 50],
+      geometry: null,
+      properties: { datetime: "2024-01-01T00:00:00Z", processed_by: "stac" },
+      assets: { visual: { href: "https://e84.test/a.tif" } },
+    } as StacItem;
+  }
+
+  /** The same scene, but its only raster lives behind s3:// — unreadable in a page. */
+  function s3Scene(): StacItem {
+    return {
+      ...readableScene(),
+      id: "S2B_33UUP_s3",
+      assets: { data: { href: "s3://bucket/a.tif" } },
+    } as StacItem;
+  }
+
+  function render(items: StacItem[]): Document {
+    return documentFor(
+      renderToStaticMarkup(
+        createElement(StacResults, {
+          items,
+          selectedId: null,
+          onSelect: () => {},
+          onDownload: () => {},
+        }),
+      ),
+    );
+  }
+
+  test("an unreadable scene still lists, marked, with its click disabled", () => {
+    const doc = render([readableScene(), s3Scene()]);
+    const rows = [...doc.querySelectorAll('[data-testid="stac-result"]')];
+    expect(rows).toHaveLength(2);
+
+    const [ok, unreachable] = rows as unknown as HTMLButtonElement[];
+    expect(ok!.disabled).toBe(false);
+    expect(ok!.dataset.readable).toBe("true");
+    expect(ok!.textContent).not.toContain("not readable");
+
+    expect(unreachable!.disabled).toBe(true);
+    expect(unreachable!.dataset.readable).toBe("false");
+    expect(unreachable!.textContent).toContain("not readable");
+    // The tooltip is the whole explanation: which item, why, and what still works.
+    expect(unreachable!.title).toContain("s3://");
+    expect(unreachable!.title).toContain("add-as-layer is disabled");
+    expect(unreachable!.title).toContain("exports");
+  });
+
+  test("the panel says how many cannot become a layer, and says nothing when all can", () => {
+    const mixed = render([readableScene(), s3Scene()]);
+    expect(mixed.querySelector('[data-testid="stac-unreadable-note"]')?.textContent).toContain(
+      "1 of 2 cannot become a layer",
+    );
+
+    const allReadable = render([readableScene()]);
+    expect(allReadable.querySelector('[data-testid="stac-unreadable-note"]')).toBeNull();
+  });
+});

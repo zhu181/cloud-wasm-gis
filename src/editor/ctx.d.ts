@@ -109,6 +109,9 @@ interface StacApi {
     collections?: string[];
     limit?: number; // default 20, max 100
     query?: Record<string, unknown>; // e.g. { "eo:cloud_cover": { lt: 20 } }
+    /** Catalogue-side ordering (#74): [{ field: "properties.eo:cloud_cover",
+     *  direction: "asc" }]. Unset means the server's order. */
+    sortby?: { field: string; direction: "asc" | "desc" }[];
     cursor?: string;
   }): Promise<ItemCollection>;
 }

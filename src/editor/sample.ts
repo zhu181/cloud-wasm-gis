@@ -160,10 +160,22 @@ return result;
 
 /** What the Explorer form collects; also the default the app searches with
  *  when a bbox is drawn, so results appear without pressing Run. */
+/** Sort orders v1 offers (#74). Cloud cover is the default: the clearest scene
+ *  is the one worth adding. */
+export type SceneSort = "cloud" | "date-desc" | "date-asc";
+
+export const SCENE_SORTS: { id: SceneSort; label: string }[] = [
+  { id: "cloud", label: "Least cloud" },
+  { id: "date-desc", label: "Newest first" },
+  { id: "date-asc", label: "Oldest first" },
+];
+
 export interface SearchParams {
   /** Catalogue collection id. Undefined means "the worker's default", and the
    *  generated script omits `collections` entirely rather than guessing. */
   collection?: string;
+  /** Catalogue sort; undefined means "whatever the server sends". */
+  sort?: SceneSort;
   /** STAC datetime interval, "start/end" (either side may be open). */
   datetime: string;
   /** Inclusive upper bound on `eo:cloud_cover`, percent. */
@@ -176,21 +188,37 @@ export const DEFAULT_SEARCH: SearchParams = {
   datetime: "2024-01-01/2024-12-31",
   maxCloud: 60,
   limit: 8,
+  sort: "cloud",
 };
+
+/** The catalogue-side sort of `SceneSort`, as `ctx.stac.search` takes it: an
+ *  array of `{ field, direction }` (docs/ctx-api.md §2, STAC sortby). */
+export function sortBy(sort: SceneSort): { field: string; direction: "asc" | "desc" }[] {
+  switch (sort) {
+    case "date-desc":
+      return [{ field: "datetime", direction: "desc" }];
+    case "date-asc":
+      return [{ field: "datetime", direction: "asc" }];
+    default:
+      return [{ field: "properties.eo:cloud_cover", direction: "asc" }];
+  }
+}
 
 /** The script the Explorer runs. The params are spliced in as literals so the
  *  code in the console is the code that ran — nothing hidden in a prelude. */
-export function searchScript(params: SearchParams): string {
+export function searchScript(params: SearchParams, cursor?: string): string {
   const collections =
     params.collection === undefined
       ? ""
       : `  collections: [${JSON.stringify(params.collection)}],\n`;
+  const sort =
+    params.sort === undefined ? "" : `  sortby: ${JSON.stringify(sortBy(params.sort))},\n`;
   return `const scenes = await ctx.stac.search({
   bbox: AOI,
 ${collections}  datetime: ${JSON.stringify(params.datetime)},
   limit: ${JSON.stringify(params.limit)},
-  query: { "eo:cloud_cover": { lt: ${JSON.stringify(params.maxCloud)} } },
-});
+${sort}  query: { "eo:cloud_cover": { lt: ${JSON.stringify(params.maxCloud)} } },
+${cursor === undefined ? "" : `  cursor: ${JSON.stringify(cursor)},\n`}});
 ctx.log.info(\`\${scenes.items.length} scene(s)\`);
 `;
 }

@@ -231,6 +231,9 @@ export default function App() {
   const [quotaWarn, setQuotaWarn] = useState(false);
   // What the Explorer last asked for; a drawn box re-runs this, not the default.
   const [search, setSearch] = useState<SearchParams>(DEFAULT_SEARCH);
+  // The last search's `next` cursor (#74): set when the catalogue had more
+  // pages, so the Explorer's "Next page" continues the same query.
+  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [basemap, setBasemap] = useState<BasemapId>(readBasemap);
   const [workerFacts, setWorkerFacts] = useState<WorkerStatusFacts>({
     phase: "booting",
@@ -602,6 +605,7 @@ export default function App() {
         if (data?.kind === "stac-items" && Array.isArray(data.items)) {
           const found = data.items as StacItem[];
           setItems(found);
+          setNextCursor(typeof data.next === "string" ? data.next : undefined);
           const runId = runIdRef.current;
           if (runId !== null) {
             artifactsRef.current.setSearch(
@@ -1130,6 +1134,11 @@ export default function App() {
               onSearch={(params) => {
                 setSearch(params);
                 runScript(searchScript(params), { kind: "explorer" });
+              }}
+              next={nextCursor}
+              onPage={(params, cursor) => {
+                setSearch(params);
+                runScript(searchScript(params, cursor), { kind: "explorer" });
               }}
               onOpenEO={(script) => runScript(script, { kind: "explorer" })}
             />

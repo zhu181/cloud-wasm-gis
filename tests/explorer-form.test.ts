@@ -4,7 +4,12 @@
 // (docs/design/run-rail.md §2.5).
 
 import { describe, expect, it } from "vite-plus/test";
-import { checkExplorer, clearFieldErrors } from "../src/shell/explorer-form.ts";
+import {
+  checkExplorer,
+  clearFieldErrors,
+  DATE_PRESETS,
+  presetRange,
+} from "../src/shell/explorer-form.ts";
 import { DEFAULT_SEARCH } from "../src/editor/sample.ts";
 
 function form(overrides: Partial<Parameters<typeof checkExplorer>[0]> = {}) {
@@ -121,5 +126,38 @@ describe("clearFieldErrors", () => {
     expect(clearFieldErrors({ from: "x" }, "to")).toEqual({ from: "x" });
     const clean = form().errors;
     expect(clearFieldErrors(clean, "from")).toBe(clean);
+  });
+});
+
+describe("sort reaches the search (#74)", () => {
+  it("an undefined sort is omitted, so the script asks for no ordering", () => {
+    expect(form().search).not.toHaveProperty("sort");
+  });
+
+  it("a chosen sort is carried into the search unchanged", () => {
+    expect(form({ sort: "date-desc" }).search?.sort).toBe("date-desc");
+    expect(form({ sort: "cloud" }).search?.sort).toBe("cloud");
+  });
+
+  it("sort does not affect validity: a bad date still blocks the search", () => {
+    expect(form({ start: "2025-01-01", sort: "cloud" }).search).toBeNull();
+  });
+});
+
+describe("date presets (#74)", () => {
+  it("offers 30 days, 90 days and a year", () => {
+    expect(DATE_PRESETS.map((preset) => preset.id)).toEqual(["30d", "90d", "1y"]);
+  });
+
+  it("ends today and starts the requested number of days back", () => {
+    const today = new Date("2026-03-15T12:00:00Z");
+    expect(presetRange("30d", today)).toEqual({ start: "2026-02-13", end: "2026-03-15" });
+    expect(presetRange("90d", today)).toEqual({ start: "2025-12-15", end: "2026-03-15" });
+    expect(presetRange("1y", today)).toEqual({ start: "2025-03-15", end: "2026-03-15" });
+  });
+
+  it("a preset range is a valid, in-order form value", () => {
+    const range = presetRange("30d", new Date("2026-03-15T00:00:00Z"));
+    expect(form({ start: range.start, end: range.end }).invalid).toEqual([]);
   });
 });
