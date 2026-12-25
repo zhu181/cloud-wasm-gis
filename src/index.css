@@ -222,6 +222,17 @@ header {
   white-space: nowrap;
 }
 
+/* Export/import pair: a group so the file input's label reads as one button. */
+.project-actions {
+  display: flex;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.import-label {
+  cursor: pointer;
+}
+
 /* The toolbar's phrase and its short form; the breakpoint below swaps them. */
 .map-toolbar .aoi-short {
   display: none;
