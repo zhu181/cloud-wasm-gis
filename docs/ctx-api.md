@@ -250,30 +250,35 @@ interface VectorApi {
 **Status: not in v1.** The shape is reserved for the vector-layer slice; `ctx.vector` is absent from the
 runtime and from `ctx.d.ts` until that lands, so no script can reach it today.
 
-## 5. `ctx.run` / `ctx.plugin` — a curated kernel surface and user WASI modules
+## 5. `ctx.run` / `ctx.plugin` — the kernel surface and user WASI modules
 
-The package publishes 1066 callable ids (1063 WASI-native). v1 exposes **five**. That is a decision, not a default: probing the shipped runner (`research/geolibre-tool-inventory.md`) showed that 421 of 428 raster-output tools make `--output` optional and return `{"exitCode":0, files:{}}` when it is omitted, that in-place tools (`inplace_add`, …) lose their result to the harvest filter at `tools.mjs:180`, and that argv grammar is per-tool and unvalidated. A generic surface over 1066 ids is 1066 ways to get a plausible-looking empty result.
+The package publishes 1066 callable ids (1063 WASI-native). #12 curated **five** for v1, because probing the shipped runner (`research/geolibre-tool-inventory.md`) showed that 421 of 428 raster-output tools make `--output` optional and return `{"exitCode":0, files:{}}` when it is omitted, that in-place tools (`inplace_add`, …) lose their result to the harvest filter at `tools.mjs:180`, and that argv grammar is per-tool and unvalidated. **#76 then opened the whole catalogue** through a thin adapter whose contract is the generated tool manifest (`src/worker/runner/tool-adapter.ts`, ADR-0020): strict params make "worked" and "produced nothing" distinguishable, per-run caps bound a runaway tool, and every item carries provenance. The five ids remain as sugar over the same adapter.
 
 ```ts
-/** The only ids v1 accepts. [pinned] per-tool flags come from the manifests. */
+/** The five curated ids (#12). Sugar: same adapter, but summaries answer without booting 23 MiB of wasm. */
 type V1ToolId =
   | "raster_calculator"        // band math incl. NDVI -> tiled Deflate f32 COG
   | "reproject_raster"         // resample/warp into the map CRS
   | "extract_cog_subset"       // range-subset a remote COG into a COG *file*
   | "clip_raster_to_polygon"   // AOI clip when the input is a polygon, not a bbox
-  | "raster_summary_stats";    // count/min/max/mean/stdev/sum, no output file needed
+  | "raster_summary_stats";    // count/min/max/mean/stdev/sum
 
 interface ToolResult {
-  exitCode: number;                          // [pinned] non-zero is NOT an exception
-  stdout: string[];                          // stdout and stderr share one array
+  exitCode: number;                          // [pinned] non-zero throws TOOL_FAILED
+  stdout: string[];                          // capped at 64 KiB, with a truncation line
   files: Record<string, ArrayBuffer>;
   item: StacItem;                            // every produced file, as assets
 }
 
 interface RunApi {
   listTools(): Promise<{ id: V1ToolId; summary: string }[]>;   // the allowlist, nothing more
-  /** CLI-style invocation over an in-memory /work. Rejects any id outside V1ToolId with UNSUPPORTED. */
-  tool(id: V1ToolId, opts?: { args?: string[]; input?: Record<string, ArrayBuffer> }): Promise<ToolResult>;
+  /** Runs one tool from the catalogue (all 1066 ids, #76). `params` is the tool's
+   *  manifest, strictly: an unknown key, an out-of-range enum value or a string
+   *  where the manifest says number is an error, never a coercion. Raster/vector
+   *  bytes go in as ArrayBuffer (placed under /work); a missing output is
+   *  injected (extension from the manifest's dataKind). A Tool can only touch
+   *  /work; outputs are capped at 50 files / 256 MiB per run. */
+  tool(id: string, params?: Record<string, unknown>): Promise<ToolResult>;
   /** NDVI as a tool, for parity with the JS path: expression over named bands. */
   rasterCalculator(q: {
     expression: string;                      // "('nir' - 'red') / ('nir' + 'red')"
@@ -284,7 +289,7 @@ interface RunApi {
 }
 ```
 
-`tool()` is an escape hatch inside the allowlist, not a general bridge. Opening the full suite is a later decision with its own ADR; a script that reaches for an id outside the five gets `UNSUPPORTED` at contract level rather than an empty `files` map at runtime.
+`tool()` is the catalogue bridge (#76), not a curated allowlist. Every id in the generated catalogue is reachable; a typo or an id that is not in the catalogue gets `UNSUPPORTED`, and a manifest-shaped mistake (an unknown param, an enum outside its options, a string where the manifest says number) gets `INVALID_INPUT` *before* the 23 MiB boot — a typo costs nothing.
 
 **Status (M2 slice 1): `ctx.run` is implemented; `ctx.plugin` is slice 2.** `src/worker/runner/kernel.ts` loads
 `geolibre-wasm` 1.9.0 lazily on the first `ctx.run` call — neither wasm is fetched before that, so the M1 page
@@ -293,9 +298,10 @@ weight and the 2 s budget are unchanged. Amendments this slice pinned in the cod
 - **Two error codes were missing from §9** and are now part of the union: `UNSUPPORTED` (an id outside
   `V1ToolId`) and `EMPTY_RESULT` (a tool that should have written a file wrote none). `ctx-api.md` §9, the d.ts
   and the worker protocol carry the same 13.
-- **The output-injection rule (§10.7) exempts `raster_summary_stats`**: it returns statistics on stdout and takes
-  no `--output`. Every other allowlisted id gets `--output=/work/<id>.tif` injected when the caller omits one, and
-  throws `EMPTY_RESULT` if the harvest is still empty.
+- **The output-injection rule (§10.7)**: a file-producing tool gets `--output=/work/<id><ext>` injected when the
+  caller omits one, where `<ext>` follows the manifest's output `dataKind` (raster/file → `.tif`, table → `.csv`,
+  json → `.json`, vector → `.geojson`, …), and the run throws `EMPTY_RESULT` if the harvest is still empty.
+  `raster_summary_stats` is file-producing too (its output is a report), so it is no longer exempt.
 - **`rasterCalculator`'s `epsg` / `transform` / `nodata` are accepted and ignored** (they are `@deprecated` in the
   d.ts): the kernel takes georeferencing from the input COGs and has no parameter to override it. Passing them
   logs a warning instead of silently dropping the caller's intent.
@@ -544,9 +550,10 @@ at run end; a script may call `handle.dispose()` early.
 4. Every package call is wrapped in `toCtxError`; no raw string escapes to the script.
 5. Every wasm handle is disposed at run end, cancelled or not.
 6. The worker is replaced (not reused) after a plugin trap, an OOM, or a `terminate()`.
-7. `ctx.run.tool` rejects any id outside `V1ToolId` with `UNSUPPORTED` (#12), and the runner injects an
-   explicit `--output=/work/<id>.tif` when the caller omitted it, then throws `EMPTY_RESULT` if the harvest
-   still yields no file — the silent-success mode of the raw runner is not reachable from scripts.
+7. `ctx.run.tool` rejects an id that is not in the catalogue with `UNSUPPORTED` (#76), and the runner injects an
+   explicit `--output=/work/<id><ext>` (extension from the manifest) when the caller omitted it, then throws
+   `EMPTY_RESULT` if the harvest still yields no file — the silent-success mode of the raw runner is not reachable
+   from scripts.
 
 ## 11. Open questions deferred to #11
 
