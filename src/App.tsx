@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { CodeEditor } from "./editor/CodeEditor.tsx";
+import { CodeEditor, type CodeEditorApi } from "./editor/CodeEditor.tsx";
+import { CataloguePanel } from "./editor/CataloguePanel.tsx";
 import {
   DEFAULT_SEARCH,
   OPENEO_SCRIPT,
@@ -266,6 +267,7 @@ export default function App() {
   // debounce callback only ever sees the render it was created in.
   const codeRef = useRef(code);
   codeRef.current = code;
+  const editorApiRef = useRef<CodeEditorApi | null>(null);
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const runsRef = useRef(runHistory);
@@ -1077,6 +1079,9 @@ export default function App() {
             value={code}
             onChange={setCode}
             onRun={() => runScript(code, { kind: "button" })}
+            onReady={(api) => {
+              editorApiRef.current = api;
+            }}
           />
           <Splitter
             orientation="horizontal"
@@ -1161,6 +1166,9 @@ export default function App() {
               onMove={moveLayer}
               extents={extents}
               onZoom={zoomToLayer}
+            />
+            <CataloguePanel
+              onInsert={(text) => editorApiRef.current?.insertAtCursor(text)}
             />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel

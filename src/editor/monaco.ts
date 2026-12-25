@@ -13,6 +13,8 @@ import editorWorker from "monaco-editor/editor/editor.worker?worker";
 import jsonWorker from "monaco-editor/language/json/json.worker?worker";
 import tsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 import ctxDeclarations from "./ctx.d.ts?raw";
+import { TOOL_CATALOGUE, type CatalogueEntry } from "../generated/tool-catalogue.ts";
+import { toolLiteralPrefix } from "./catalogue-ui.ts";
 
 (self as unknown as { MonacoEnvironment: unknown }).MonacoEnvironment = {
   getWorker(_moduleId: string, label: string): Worker {
@@ -29,6 +31,82 @@ const RUN_INPUTS = `
 declare const AOI: [west: number, south: number, east: number, north: number];
 declare const SELECTED_ITEM_ID: string | null;
 `;
+
+const TOOL_BY_ID: ReadonlyMap<string, CatalogueEntry> = new Map(
+  TOOL_CATALOGUE.map((entry) => [entry.id, entry]),
+);
+
+/** A tool's documentation: the summary, the manifest params, the caveats. */
+function toolMarkdown(entry: CatalogueEntry): string {
+  const params = entry.params.map((param) => {
+    const kind =
+      param.options !== undefined && param.options.length > 0
+        ? param.options.join(" | ")
+        : param.kind === "input"
+          ? `bytes (${param.dataKind ?? "file"})`
+          : (param.scalar ?? param.kind);
+    return `- \`${param.name}\`${param.required ? " **(required)**" : ""} — ${param.description || kind}`;
+  });
+  const badge = entry.unvalidated
+    ? "\n\n⚠️ **unvalidated** — this manifest carries a placeholder default; nobody has run it end to end."
+    : "";
+  return [
+    `${entry.summary}${badge}`,
+    `\n\n**${entry.category}**${entry.subcategory !== undefined ? ` / ${entry.subcategory}` : ""} · \`ctx.tool("${entry.id}", { … })\`${params.length > 0 ? `\n\n${params.join("\n")}` : ""}`,
+  ].join("");
+}
+
+/** The catalogue in the editor (#77): every id completes inside ctx.tool(…),
+ *  and the hover shows the manifest. The same artifact the panel and
+ *  get_ctx_api read, so there is nothing to keep in sync by hand. */
+function registerToolProviders(): void {
+  for (const language of ["javascript", "typescript"]) {
+    monaco.languages.registerCompletionItemProvider(language, {
+      triggerCharacters: ['"', "'", "("],
+      provideCompletionItems(model, position) {
+        const line = model.getLineContent(position.lineNumber);
+        const prefix = toolLiteralPrefix(line, position.column);
+        if (prefix === null) return { suggestions: [] };
+        const word = model.getWordUntilPosition(position);
+        const range = new monaco.Range(
+          position.lineNumber,
+          word.startColumn,
+          position.lineNumber,
+          word.endColumn,
+        );
+        const matches = TOOL_CATALOGUE.filter((entry) =>
+          prefix === "" ? true : entry.id.includes(prefix),
+        ).slice(0, 200);
+        return {
+          suggestions: matches.map((entry) => ({
+            label: entry.id,
+            kind: monaco.languages.CompletionItemKind.Function,
+            detail: `${entry.category}${entry.unvalidated ? " · unvalidated" : ""}`,
+            documentation: { value: toolMarkdown(entry), isTrusted: false },
+            insertText: entry.id,
+            range,
+            sortText: entry.unvalidated ? `1${entry.id}` : `0${entry.id}`,
+          })),
+        };
+      },
+    });
+
+    monaco.languages.registerHoverProvider(language, {
+      provideHover(model, position) {
+        const line = model.getLineContent(position.lineNumber);
+        const start = line.lastIndexOf("ctx.tool(", position.column);
+        if (start < 0) return null;
+        const idMatch = /^ctx\.tool\(\s*["'`]([^"'`]+)["'`]/.exec(line.slice(start));
+        const entry = idMatch?.[1] !== undefined ? TOOL_BY_ID.get(idMatch[1]) : undefined;
+        if (entry === undefined) return null;
+        return {
+          range: new monaco.Range(position.lineNumber, start + 1, position.lineNumber, line.length + 1),
+          contents: [{ value: toolMarkdown(entry) }],
+        };
+      },
+    });
+  }
+}
 
 let configured = false;
 
@@ -50,4 +128,5 @@ export function configureMonaco(): void {
     defaults.addExtraLib(ctxDeclarations, "file:///ctx.d.ts");
     defaults.addExtraLib(RUN_INPUTS, "file:///run-inputs.d.ts");
   }
+  registerToolProviders();
 }

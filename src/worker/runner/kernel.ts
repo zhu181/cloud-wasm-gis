@@ -1,9 +1,10 @@
-// ctx.run — the curated kernel surface (docs/ctx-api.md §5, milestone M2).
+// ctx.run — the kernel surface (docs/ctx-api.md §5, ADR-0020).
 //
 // The kernel is geolibre-wasm: a wasm-bindgen library (6.5 MiB) plus a WASI CLI
-// (22.8 MiB) that hosts 1066 tools behind a CLI-style argv. v1 exposes five of
-// them (decision pinned by #12): a generic surface over 1066 ids is 1066 ways
-// to get a plausible-looking empty result.
+// (22.8 MiB) that hosts 1066 tools behind a CLI-style argv. #12 curated five of
+// them for v1; #76 opened the whole surface through a thin adapter whose
+// contract is the tool manifest (src/worker/runner/tool-adapter.ts): strict
+// params, per-run caps, and provenance on every produced item.
 //
 // Loading is lazy and one-shot per worker: neither wasm is fetched until a
 // script actually calls ctx.run, so the M1 page weight and the 2 s budget are
@@ -16,9 +17,20 @@ import type { StacItem } from "../protocol.ts";
 import { GEOLIBRE_WASM, GEOLIBRE_WASM_VERSION } from "../../generated/geolibre-wasm.ts";
 import { CtxError, toCtxError } from "./errors.ts";
 import type { LogApi } from "../../editor/ctx.d.ts";
+import {
+  type RunCaps,
+  MANIFEST_VERSION,
+  capStdout,
+  enforceCaps,
+  hasFlag,
+  isFileProducing,
+  outputParam,
+  translateParams,
+} from "./tool-adapter.ts";
 
-/** The allowlist, in the order d.ts / docs list it. Ids are checked against
- *  the shipped binary by tests/kernel.test.ts (manifests), never assumed. */
+/** The five curated ids #12 pinned, in the order d.ts / docs list them: sugar
+ *  over the same adapter, with summaries answered without booting 23 MiB of
+ *  wasm. Ids are checked against the shipped binary by tests/kernel.test.ts. */
 export const V1_TOOLS = [
   "raster_calculator",
   "reproject_raster",
@@ -39,17 +51,17 @@ export const V1_TOOL_SUMMARIES: Record<V1ToolId, string> = {
   raster_summary_stats: "Computes basic summary statistics for valid raster cells.",
 };
 
-/** Tools that write a raster/table file. `raster_summary_stats` only prints,
- *  so it is exempt from the output-injection rule (ctx-api §10.7). */
-const FILE_PRODUCING: ReadonlySet<V1ToolId> = new Set<V1ToolId>(
-  V1_TOOLS.filter((id) => id !== "raster_summary_stats"),
-);
-
 export interface KernelRuntime {
   checkCancel: () => void;
   log: LogApi;
   /** Identifies the run in synthesized item ids (`local://<runId>/<file>`). */
   runId: string;
+  /** Per-run artifact/byte counters (#76 caps), shared by every call in a run. */
+  caps?: RunCaps;
+  /** FNV-1a hex of the script that called the tool (#76 provenance). */
+  scriptHash?: string;
+  /** Ids of the items whose bytes this run read: the produced item's parents. */
+  parentItems?: Set<string>;
 }
 
 export interface Kernel {
@@ -147,11 +159,9 @@ function flags(values: Record<string, string | number | boolean | undefined>): s
   return out;
 }
 
-function hasFlag(args: string[], name: string): boolean {
-  return args.some((arg) => arg === `--${name}` || arg.startsWith(`--${name}=`));
-}
-
-/** The ADR-0005 item for any run's produced files (tools and plugins alike). */
+/** The ADR-0005 item for any run's produced files (tools and plugins alike).
+ *  Provenance (#76): the tool id, the catalogue (manifest) version, the
+ *  script's hash and the ids of the items the run read. */
 export function filesToItem(options: {
   id: string;
   tool: string;
@@ -159,8 +169,10 @@ export function filesToItem(options: {
   runId: string;
   bbox: [number, number, number, number] | null;
   processedBy: "local" | "plugin";
+  scriptHash?: string;
+  parentItems?: string[];
 }): StacItem {
-  const { id: itemId, tool, files, runId, bbox, processedBy } = options;
+  const { id: itemId, tool, files, runId, bbox, processedBy, scriptHash, parentItems } = options;
   const assets: StacItem["assets"] = {};
   for (const [path, buffer] of Object.entries(files)) {
     assets[path] = {
@@ -183,14 +195,12 @@ export function filesToItem(options: {
       processed_by: processedBy,
       tool,
       files: Object.keys(files),
+      manifest_version: MANIFEST_VERSION,
+      ...(scriptHash !== undefined ? { script_hash: scriptHash } : {}),
+      ...(parentItems !== undefined && parentItems.length > 0 ? { parent_items: parentItems } : {}),
     },
     assets,
   };
-}
-
-export interface ToolOptions {
-  args?: string[];
-  input?: Record<string, ArrayBuffer>;
 }
 
 /** Injection seam for tests: the real loader fetches 23 MiB of wasm. */
@@ -198,7 +208,8 @@ export type KernelLoader = (rt: KernelRuntime) => Promise<Kernel>;
 
 export interface RunApiImpl {
   listTools(): Promise<{ id: V1ToolId; summary: string }[]>;
-  tool(id: V1ToolId, opts?: ToolOptions): Promise<ToolResult>;
+  /** The full catalogue (#76): manifest params in, argv plus /work files out. */
+  tool(id: string, params?: Record<string, unknown>): Promise<ToolResult>;
   rasterCalculator(q: {
     expression: string;
     inputs: Record<string, ArrayBuffer>;
@@ -209,29 +220,21 @@ export interface RunApiImpl {
   }): Promise<CogBytes>;
 }
 
-function assertAllowed(id: string): asserts id is V1ToolId {
-  if ((V1_TOOLS as readonly string[]).includes(id)) return;
-  throw new CtxError(`tool "${id}" is not exposed in v1`, {
-    code: "UNSUPPORTED",
-    hint: `allowed: ${V1_TOOLS.join(", ")} (ctx-api §5; the full 1066-tool surface is a later decision)`,
-  });
-}
-
 export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = {}): RunApiImpl {
   const load = deps.load ?? loadKernel;
-  const run = async (id: V1ToolId, opts: ToolOptions = {}): Promise<ToolResult> => {
+  const caps: RunCaps = rt.caps ?? { artifacts: 0, bytes: 0 };
+  rt.caps = caps;
+
+  /** One kernel invocation: argv in, harvested files out, §10.7 enforced.
+   *  Shared by the adapter and the curated sugar, so caps and provenance
+   *  cannot drift between the two entry points. */
+  const invoke = async (
+    id: string,
+    args: string[],
+    input: Record<string, Uint8Array>,
+  ): Promise<ToolResult> => {
     rt.checkCancel();
     const kernel = await load(rt);
-    const args = [...(opts.args ?? [])];
-    // ctx-api §10.7: the raw runner reports {"exitCode":0, files:{}} when a
-    // tool that could have written a file did not; make the output explicit.
-    if (FILE_PRODUCING.has(id) && !hasFlag(args, "output")) {
-      args.push(`--output=/work/${id}.tif`);
-    }
-    const input: Record<string, Uint8Array> = {};
-    for (const [name, buffer] of Object.entries(opts.input ?? {})) {
-      input[name] = new Uint8Array(buffer);
-    }
     rt.log.info(`running ${id}`, { args });
     let raw: Awaited<ReturnType<Kernel["runTool"]>>;
     try {
@@ -254,17 +257,11 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
         cause: raw.stdout.join("\n"),
       });
     }
-    if (FILE_PRODUCING.has(id) && Object.keys(files).length === 0) {
-      throw new CtxError(`${id} produced no output file`, {
-        code: "EMPTY_RESULT",
-        hint: `pass an explicit --output=… (the runner injected ${args.find((a) => a.startsWith("--output")) ?? "none"})`,
-        cause: raw.stdout.join("\n"),
-      });
-    }
+    enforceCaps(caps, files); // #76: 50 files / 256 MiB per run
     const bbox = await boundsOfFirstCog(files, rt);
     return {
       exitCode: raw.exitCode,
-      stdout: raw.stdout,
+      stdout: capStdout(raw.stdout), // #76: 64 KiB, with a truncation line
       files,
       item: filesToItem({
         id: `tool-${id}-${rt.runId}`,
@@ -273,21 +270,42 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
         runId: rt.runId,
         bbox,
         processedBy: "local",
+        ...(rt.scriptHash !== undefined ? { scriptHash: rt.scriptHash } : {}),
+        ...(rt.parentItems !== undefined ? { parentItems: [...rt.parentItems] } : {}),
       }),
     };
   };
 
+  /** §10.7: a file-producing tool that harvested nothing is an error, not a
+   *  success — the trap #76 exists to close. */
+  const assertProduced = (id: string, result: ToolResult, injected: string | undefined): void => {
+    if (Object.keys(result.files).length > 0) return;
+    throw new CtxError(`${id} produced no output file`, {
+      code: "EMPTY_RESULT",
+      hint: `pass an explicit output (the runner injected ${injected ?? "none"})`,
+      cause: result.stdout.join("\n"),
+    });
+  };
+
   return {
     async listTools() {
-      await load(rt); // the allowlist is static; the boot is the proof it exists
+      await load(rt); // the curated set is static; the boot is the proof it exists
       return V1_TOOLS.map((id) => ({ id, summary: V1_TOOL_SUMMARIES[id] }));
     },
 
-    async tool(id, opts) {
+    async tool(id, params) {
       // Async on purpose: a rejected promise, never a synchronous throw, so a
-      // script's try/catch and the runner's normalisation both see it.
-      assertAllowed(id);
-      return run(id, opts);
+      // script's try/catch and the runner's normalisation both see it. The
+      // manifest check happens before the 23 MiB boot, so a typo costs nothing.
+      const { args, input, entry } = translateParams(id, params);
+      const producing = isFileProducing(entry);
+      if (producing) {
+        const output = outputParam(entry);
+        if (output !== undefined && !hasFlag(args, output)) args.push(`--${output}=/work/${id}.tif`);
+      }
+      const result = await invoke(id, args, input);
+      if (producing) assertProduced(id, result, args.find((a) => a.startsWith("--output")));
+      return result;
     },
 
     async rasterCalculator(q): Promise<CogBytes> {
@@ -304,16 +322,17 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
       }
       const output = q.output ?? "calculator.tif";
       const names = Object.keys(q.inputs);
-      const input: Record<string, ArrayBuffer> = {};
-      for (const name of names) input[`${name}.tif`] = q.inputs[name]!;
-      const result = await run("raster_calculator", {
-        args: flags({
+      const input: Record<string, Uint8Array> = {};
+      for (const name of names) input[`${name}.tif`] = new Uint8Array(q.inputs[name]!);
+      const result = await invoke(
+        "raster_calculator",
+        flags({
           expression: q.expression,
           inputs: names.map((name) => `/work/${name}.tif`).join(","),
           output: `/work/${output}`,
         }),
         input,
-      });
+      );
       const data = result.files[output] ?? Object.values(result.files)[0];
       if (data === undefined) {
         throw new CtxError("rasterCalculator produced no raster", {

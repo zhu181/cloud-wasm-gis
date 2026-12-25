@@ -213,7 +213,8 @@ interface MapApi {
   fit(bbox: BBox, opts?: { padding?: number; maxZoom?: number }): Promise<void>;
 }
 
-/** The v1 kernel surface: five curated geolibre-wasm tools (ctx-api §5). */
+/** The v1 kernel surface: the full geolibre-wasm catalogue behind one adapter
+ *  (ADR-0020, #76), with five curated ids as sugar over it. */
 type V1ToolId =
   | "raster_calculator"
   | "reproject_raster"
@@ -223,20 +224,21 @@ type V1ToolId =
 
 interface ToolResult {
   exitCode: number; // 0 on success; a non-zero exit throws TOOL_FAILED instead
-  stdout: string[]; // the tool's console lines, in order
+  stdout: string[]; // the tool's console lines, in order (capped at 64 KiB)
   files: Record<string, ArrayBuffer>; // output files, keyed by path relative to /work
-  item: StacItem; // provenance: assets point at `local://<runId>/<path>`
+  item: StacItem; // provenance: tool, manifest version, script hash, parents
 }
 
 interface RunApi {
-  /** The allowlist with the kernel's own one-line summaries. */
+  /** The curated five with the kernel's own one-line summaries. */
   listTools(): Promise<{ id: V1ToolId; summary: string }[]>;
-  /** Runs one allowlisted tool. `input` keys are written under /work — address
-   *  them as /work/<key> in args. Missing --output is injected (§10.7). */
-  tool(
-    id: V1ToolId,
-    opts?: { args?: string[]; input?: Record<string, ArrayBuffer> },
-  ): Promise<ToolResult>;
+  /** Runs one tool from the catalogue (all 1066 ids). `params` is the tool's
+   *  manifest, strictly: an unknown key, an out-of-range enum value or a
+   *  string where the manifest says number is an error, never a coercion.
+   *  Raster/vector bytes go in as ArrayBuffer (placed under /work); a missing
+   *  output is injected. A Tool can only touch /work, outputs are capped at 50
+   *  files / 256 MiB per run, and there is no security sandbox. */
+  tool(id: string, params?: Record<string, unknown>): Promise<ToolResult>;
   /** Cell-by-cell band math: 'nir'/'red' in `expression` refer to `inputs` keys. */
   rasterCalculator(q: {
     expression: string;

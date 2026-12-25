@@ -47,6 +47,8 @@ export interface RasterRuntime {
   /** Registers work to run when the script ends, cancelled or not (§9, §10
    *  rule 5). The runner uses it to dispose raster handles a script leaked. */
   onCleanup?: (release: () => void) => void;
+  /** A script read an item's bytes (#76 provenance: the tool item's parents). */
+  onItemRead?: (itemId: string) => void;
 }
 
 export interface WindowQuery {
@@ -518,6 +520,7 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         );
       }
       rt.checkCancel();
+      rt.onItemRead?.(item.id);
       return { data, item, bytes: data.byteLength };
     },
 
@@ -556,7 +559,9 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         throw toCtxError(e, "DECODE");
       }
       rt.log.info(`reading ${assetKey} of ${item.id}`, { href });
-      return windowFromTiff(tiff, q, rt);
+      const window = await windowFromTiff(tiff, q, rt);
+      rt.onItemRead?.(item.id);
+      return window;
     },
 
     async open(source) {

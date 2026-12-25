@@ -612,6 +612,68 @@ header {
   letter-spacing: 0.04em;
 }
 
+/* The tool catalogue (#77): a long list, so it scrolls on its own. */
+.catalogue-panel .row-actions {
+  gap: 0.35rem;
+}
+
+.catalogue-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.catalogue-panel select {
+  flex: 0 0 auto;
+  max-width: 45%;
+}
+
+.catalogue-safety {
+  font-size: 0.75rem;
+}
+
+.tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 22rem;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.tool-row {
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tool-row-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-id {
+  font-family: var(--mono, ui-monospace, monospace);
+}
+
+.tool-summary {
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+}
+
+.tool-params {
+  margin: 0.35rem 0;
+  padding-left: 1rem;
+  font-size: 0.75rem;
+}
+
 .badge-local {
   color: var(--ok);
 }

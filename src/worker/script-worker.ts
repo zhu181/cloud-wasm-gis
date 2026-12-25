@@ -157,6 +157,7 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
         plugins,
         accessToken,
         backendUrl,
+        code,
       });
       dispose = () => assembly.dispose();
       const ctx = assembly.ctx;

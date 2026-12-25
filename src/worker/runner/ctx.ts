@@ -7,6 +7,7 @@ import type { Ctx, MapApi, MapImage, PluginApi } from "../../editor/ctx.d.ts";
 import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
 import { createRunApi } from "./kernel.ts";
+import { scriptHash } from "./tool-adapter.ts";
 import { createLogApi } from "./log.ts";
 import { createPluginApi } from "./plugin-api.ts";
 import { cogLayerPayload, pngLayerPayload } from "./map.ts";
@@ -45,6 +46,8 @@ export interface CtxRunHooks {
   accessToken?: string | null;
   /** Optional thin backend (ADR-0011); the only route for CDSE range reads. */
   backendUrl?: string | null;
+  /** The script text of this run, hashed for provenance (#76). */
+  code?: string;
 }
 
 /** One run's ctx plus its teardown. `dispose()` releases what the script left
@@ -193,8 +196,18 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
     stdout: hooks.stdout,
     plugins: hooks.plugins ?? new Map(),
   });
+  // #76 provenance: item ids whose bytes this run read become the produced
+  // item's parents, and the script's hash says which code produced them.
+  const parentItems = new Set<string>();
+  const runApi = createRunApi({
+    checkCancel,
+    log,
+    runId: hooks.runId,
+    parentItems,
+    ...(hooks.code !== undefined ? { scriptHash: scriptHash(hooks.code) } : {}),
+  });
   const ctx: Ctx = {
-    run: createRunApi({ checkCancel, log, runId: hooks.runId }),
+    run: runApi,
     plugin,
     v: 1,
     capabilities: { memoryBudget: DEFAULT_MEMORY_BUDGET, stac: "earth-search-v1", raster: ["cog"] },
@@ -209,6 +222,7 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       memoryBudget: DEFAULT_MEMORY_BUDGET,
       backendUrl: hooks.backendUrl ?? null,
       onCleanup: (release) => cleanups.push(release),
+      onItemRead: (itemId) => parentItems.add(itemId),
     }),
     map,
     openeo: createOpenEoApi({

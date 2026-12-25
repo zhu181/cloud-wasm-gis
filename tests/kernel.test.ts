@@ -1,7 +1,8 @@
-// ctx.run — the curated kernel surface (docs/ctx-api.md §5, §10.7). Two layers:
+// ctx.run — the kernel surface (docs/ctx-api.md §5, §10.7, ADR-0020). Three
+// layers:
 //
-//  * the wrapper rules, tested against a fake kernel: the allowlist, the
-//    --output injection, the empty-harvest guard, error normalisation;
+//  * the adapter rules (#76), tested against the generated catalogue and a
+//    fake kernel: strict params, caps, provenance, error normalisation;
 //  * the real kernel, tested once end-to-end on two 16x16 COGs, plus the drift
 //    guard that the static summaries ARE the kernel's own manifest summaries.
 //
@@ -18,6 +19,7 @@ import {
   type KernelRuntime,
 } from "../src/worker/runner/kernel.ts";
 import type { CtxError } from "../src/worker/runner/errors.ts";
+import { MAX_STDOUT_BYTES, MANIFEST_VERSION } from "../src/worker/runner/tool-adapter.ts";
 import type { LogApi } from "../src/editor/ctx.d.ts";
 
 function runtime(overrides: Partial<KernelRuntime> = {}): KernelRuntime {
@@ -63,8 +65,8 @@ const ok = (files: Record<string, Uint8Array> = { "out.tif": new Uint8Array(4) }
   files,
 });
 
-describe("ctx.run.tool — wrapper rules (§10.7)", () => {
-  it("rejects an id outside the allowlist without loading the kernel", async () => {
+describe("ctx.run.tool — the manifest adapter (#76)", () => {
+  it("rejects an id outside the catalogue without loading the kernel", async () => {
     let loaded = false;
     const api = createRunApi(runtime(), {
       load: async () => {
@@ -72,50 +74,128 @@ describe("ctx.run.tool — wrapper rules (§10.7)", () => {
         return fakeKernel(() => ok()).kernel;
       },
     });
-    await expect(api.tool("gdal_fill_depressions" as never)).rejects.toMatchObject({
+    await expect(api.tool("not_a_tool")).rejects.toMatchObject({
       code: "UNSUPPORTED",
-      message: expect.stringContaining("gdal_fill_depressions"),
+      message: expect.stringContaining("not_a_tool"),
     });
     expect(loaded).toBe(false);
   });
 
-  it("injects --output for a file-producing tool and keeps a caller's own --output", async () => {
-    const { kernel, calls, load } = fakeKernel(() => ok());
+  it("translates manifest params to argv and rejects unknown params", async () => {
+    const { calls, load } = fakeKernel(() => ok());
     const api = createRunApi(runtime(), { load });
 
-    await api.tool("reproject_raster", { args: ["--input=/work/in.tif", "--epsg=3857"] });
+    await api.tool("slope", { input: new ArrayBuffer(4), units: "degrees", z_factor: 2 });
+    expect(calls[0]!.args).toEqual([
+      "--input=/work/input.tif",
+      "--units=degrees",
+      "--z_factor=2",
+      "--output=/work/slope.tif",
+    ]);
+    expect(calls[0]!.input).toEqual(["input.tif"]);
+
+    await expect(api.tool("slope", { input: new ArrayBuffer(4), nonsense: 1 })).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      message: expect.stringContaining("nonsense"),
+    });
+  });
+
+  it("coerces nothing: a string integer, an out-of-range enum and a missing required param", async () => {
+    const api = createRunApi(runtime(), { load: async () => fakeKernel(() => ok()).kernel });
+
+    await expect(
+      api.tool("reproject_raster", { input: new ArrayBuffer(4), epsg: "3857" as never }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("integer") });
+    await expect(
+      api.tool("slope", { input: new ArrayBuffer(4), units: "gradians" as never }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("radians") });
+    await expect(api.tool("reproject_raster", { epsg: 3857 })).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      message: expect.stringContaining("needs \"input\""),
+    });
+  });
+
+  it("confines path-shaped params to /work", async () => {
+    const api = createRunApi(runtime(), { load: async () => fakeKernel(() => ok()).kernel });
+    await expect(
+      api.tool("raster_summary_stats", { input: "/etc/passwd" }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("outside /work") });
+    await expect(
+      api.tool("raster_summary_stats", { input: "/work/../etc/passwd" }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("climbs out") });
+  });
+
+  it("injects --output for a file-producing tool and keeps the caller's own", async () => {
+    const { calls, load } = fakeKernel(() => ok());
+    const api = createRunApi(runtime(), { load });
+
+    await api.tool("reproject_raster", { input: new ArrayBuffer(4), epsg: 3857 });
     await api.tool("reproject_raster", {
-      args: ["--input=/work/in.tif", "--epsg=3857", "--output=/work/mine.tif"],
+      input: new ArrayBuffer(4),
+      epsg: 3857,
+      output: "/work/mine.tif",
     });
 
     expect(calls[0]!.args).toContain("--output=/work/reproject_raster.tif");
     expect(calls[1]!.args).toContain("--output=/work/mine.tif");
     expect(calls[1]!.args.filter((arg) => arg.startsWith("--output"))).toHaveLength(1);
-    expect(kernel).toBeDefined();
   });
 
-  it("does not inject --output for raster_summary_stats (it prints, it does not write)", async () => {
-    const { calls, load } = fakeKernel(() => ({ exitCode: 0, stdout: ["mean: 1"], files: {} }));
+  it("throws EMPTY_RESULT when a file-producing tool harvests nothing", async () => {
+    const { load } = fakeKernel(() => ({ exitCode: 0, stdout: ["ok, 0 features"], files: {} }));
     const api = createRunApi(runtime(), { load });
 
-    const result = await api.tool("raster_summary_stats", { args: ["--input=/work/in.tif"] });
-
-    expect(calls[0]!.args).toEqual(["--input=/work/in.tif"]);
-    expect(result.stdout).toEqual(["mean: 1"]);
-    expect(result.files).toEqual({});
+    await expect(
+      api.tool("clip_raster_to_polygon", { input: new ArrayBuffer(4), polygons: new ArrayBuffer(4) }),
+    ).rejects.toMatchObject({
+      code: "EMPTY_RESULT",
+      hint: expect.stringContaining("--output"),
+    });
   });
 
-  it("returns bytes, stdout and a provenance item with local:// asset hrefs", async () => {
-    const { load } = fakeKernel(() => ok({ "clipped.tif": new Uint8Array([1, 2, 3]) }));
-    const api = createRunApi(runtime(), { load });
+  it("returns bytes, capped stdout and a provenance item with manifest version", async () => {
+    const { load } = fakeKernel(() => ok({ "slope.tif": new Uint8Array([1, 2, 3]) }));
+    const api = createRunApi(runtime({ scriptHash: "abc123", parentItems: new Set(["S2A_1"]) }), {
+      load,
+    });
 
-    const result = await api.tool("clip_raster_to_polygon", { args: ["--input=/work/a.tif"] });
+    const result = await api.tool("slope", { input: new ArrayBuffer(4) });
 
-    expect(result.exitCode).toBe(0);
-    expect([...new Uint8Array(result.files["clipped.tif"]!)]).toEqual([1, 2, 3]);
+    expect([...new Uint8Array(result.files["slope.tif"]!)]).toEqual([1, 2, 3]);
     expect(result.item.properties.processed_by).toBe("local");
-    expect(result.item.properties.tool).toBe("clip_raster_to_polygon");
-    expect(result.item.assets["clipped.tif"]!.href).toBe("local://run-1/clipped.tif");
+    expect(result.item.properties.tool).toBe("slope");
+    expect(result.item.properties.manifest_version).toBe(MANIFEST_VERSION);
+    expect(result.item.properties.script_hash).toBe("abc123");
+    expect(result.item.properties.parent_items).toEqual(["S2A_1"]);
+    expect(result.item.assets["slope.tif"]!.href).toBe("local://run-1/slope.tif");
+  });
+
+  it("caps stdout at 64 KiB with an explicit truncation line", async () => {
+    const line = "x".repeat(1024);
+    const { load } = fakeKernel(() => ({
+      exitCode: 0,
+      stdout: new Array<string>(200).fill(line),
+      files: { "slope.tif": new Uint8Array(4) },
+    }));
+    const api = createRunApi(runtime(), { load });
+
+    const result = await api.tool("slope", { input: new ArrayBuffer(4) });
+
+    const total = result.stdout.join("\n").length;
+    expect(total).toBeLessThan(MAX_STDOUT_BYTES + 200);
+    expect(result.stdout.at(-1)).toContain("truncated at 64 KiB");
+  });
+
+  it("fails the run when a tool would exceed the 50-file cap", async () => {
+    const files: Record<string, Uint8Array> = {};
+    for (let i = 0; i < 51; i++) files[`tile-${i}.tif`] = new Uint8Array(1);
+    const { load } = fakeKernel(() => ({ exitCode: 0, stdout: [], files }));
+    const api = createRunApi(runtime(), { load });
+
+    await expect(api.tool("slope", { input: new ArrayBuffer(4) })).rejects.toMatchObject({
+      code: "QUOTA",
+      message: expect.stringContaining("50"),
+    });
   });
 
   it("maps a non-zero exit to TOOL_FAILED with the last stdout line as the hint", async () => {
@@ -126,7 +206,9 @@ describe("ctx.run.tool — wrapper rules (§10.7)", () => {
     }));
     const api = createRunApi(runtime(), { load });
 
-    const error = (await api.tool("reproject_raster").catch((e: CtxError) => e)) as CtxError;
+    const error = (await api
+      .tool("reproject_raster", { input: new ArrayBuffer(4), epsg: 3857 })
+      .catch((e: CtxError) => e)) as CtxError;
     expect(error.code).toBe("TOOL_FAILED");
     expect(error.hint).toBe("execution error: failed reading inputs[0] raster");
     expect(error.cause).toContain("reading input");
@@ -138,19 +220,11 @@ describe("ctx.run.tool — wrapper rules (§10.7)", () => {
     });
     const api = createRunApi(runtime(), { load });
 
-    const error = (await api.tool("reproject_raster").catch((e: CtxError) => e)) as CtxError;
+    const error = (await api
+      .tool("slope", { input: new ArrayBuffer(4) })
+      .catch((e: CtxError) => e)) as CtxError;
     expect(error.code).toBe("TOOL_FAILED");
     expect(error.message).toBe("runtime wasm trap at 0x1");
-  });
-
-  it("throws EMPTY_RESULT when a file-producing tool harvests nothing", async () => {
-    const { load } = fakeKernel(() => ({ exitCode: 0, stdout: ["ok, 0 features"], files: {} }));
-    const api = createRunApi(runtime(), { load });
-
-    await expect(api.tool("clip_raster_to_polygon")).rejects.toMatchObject({
-      code: "EMPTY_RESULT",
-      hint: expect.stringContaining("--output"),
-    });
   });
 
   it("checks for cancellation before the tool call and after it returns", async () => {
@@ -166,11 +240,11 @@ describe("ctx.run.tool — wrapper rules (§10.7)", () => {
       { load },
     );
 
-    await expect(api.tool("reproject_raster")).rejects.toThrow("cancelled");
+    await expect(api.tool("slope", { input: new ArrayBuffer(4) })).rejects.toThrow("cancelled");
     expect(calls).toBe(2); // once before the call, once before the result resolves
   });
 
-  it("lists the allowlist with summaries", async () => {
+  it("lists the curated five with summaries", async () => {
     const { load } = fakeKernel(() => ok());
     const api = createRunApi(runtime(), { load });
     const tools = await api.listTools();
