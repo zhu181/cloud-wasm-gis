@@ -69,9 +69,7 @@ function invalid(message: string, hint?: string): CtxError {
 }
 
 const paramList = (entry: CatalogueEntry): string =>
-  entry.params.length === 0
-    ? "(no params)"
-    : entry.params.map((param) => param.name).join(", ");
+  entry.params.length === 0 ? "(no params)" : entry.params.map((param) => param.name).join(", ");
 
 /** One param value, checked against its manifest entry and turned into either
  *  a /work file or an argv flag. No coercion happens here: a value that is not
@@ -107,7 +105,9 @@ function translateParam(
     if (ArrayBuffer.isView(value)) {
       const view = value as ArrayBufferView;
       const name = `${param.name}${extensionFor(param)}`;
-      input[name] = new Uint8Array(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
+      input[name] = new Uint8Array(
+        view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength),
+      );
       args.push(`--${param.name}=/work/${name}`);
       return;
     }

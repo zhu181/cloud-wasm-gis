@@ -1167,9 +1167,7 @@ export default function App() {
               extents={extents}
               onZoom={zoomToLayer}
             />
-            <CataloguePanel
-              onInsert={(text) => editorApiRef.current?.insertAtCursor(text)}
-            />
+            <CataloguePanel onInsert={(text) => editorApiRef.current?.insertAtCursor(text)} />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel
               backend={backend}

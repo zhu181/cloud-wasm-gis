@@ -41,4 +41,3 @@ export function callSkeleton(entry: CatalogueEntry): string {
   }
   return `const result = await ctx.tool("${entry.id}", {\n${params.join("\n")}${params.length > 0 ? "\n" : ""}});`;
 }
-

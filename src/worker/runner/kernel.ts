@@ -301,10 +301,16 @@ export function createRunApi(rt: KernelRuntime, deps: { load?: KernelLoader } = 
       const producing = isFileProducing(entry);
       if (producing) {
         const output = outputParam(entry);
-        if (output !== undefined && !hasFlag(args, output)) args.push(`--${output}=/work/${id}.tif`);
+        if (output !== undefined && !hasFlag(args, output))
+          args.push(`--${output}=/work/${id}.tif`);
       }
       const result = await invoke(id, args, input);
-      if (producing) assertProduced(id, result, args.find((a) => a.startsWith("--output")));
+      if (producing)
+        assertProduced(
+          id,
+          result,
+          args.find((a) => a.startsWith("--output")),
+        );
       return result;
     },
 

@@ -104,19 +104,22 @@ interface RasterApi {
     size?: number;                           // target longest edge in px; picks the overview
   }): Promise<RasterWindow>;
 
-  /** Whole-file fetch. Only when a script truly needs every band of every pixel (e.g. global stats). */
+  /** Whole-file fetch. Only when a script truly needs every band of every pixel (e.g. global stats).
+   *  With `window`/`level`, the whole file is still fetched (same cost, so the budget check is honest),
+   *  but only the requested window is decoded and re-encoded as a f64 COG (#75) — hand it straight to
+   *  `ctx.map.addLayer`. A load without window/level returns the file untouched. */
   load(item: StacItem, opts?: {
     asset?: string;                          // default "visual" | first raster asset
-    window?: BBox;                           // -> CogStream path
-    level?: number;                          // overview index; inferred from window size
-  }): Promise<CogBytes>;                     // today: whole-file `{ asset }` only
+    window?: BBox;                           // WGS84; decode + re-encode only this window
+    level?: number;                          // overview index; 0 = full resolution
+  }): Promise<CogBytes>;
 
   /** Open in-memory COG bytes as a band-readable handle. The parse is a synchronous
    *  kernel call, but the wasm module loads on first use, so the method is async
    *  (like writeCOG). The handle is disposed at run end unless the script disposes it. */
   open(bytes: CogBytes | ArrayBuffer): Promise<RasterHandle>;
 
-  readBand(handle: RasterHandle, band: number): Float64Array;      // [pinned] read_band_f64
+  readBand(handle: RasterHandle, band: number): Float64Array;      // [pinned] read_band_f64, nodata → NaN (#75)
 
   stats(handle: RasterHandle, band?: number): { min: number; max: number; mean: number; valid: number };
 
@@ -227,8 +230,10 @@ interface MapApi {
 **Status (M2 slice 3): both `addLayer` paths and `fit` are implemented.** `src/worker/runner/map.ts` prunes values into a
 PNG (`renderPng`) or wraps bytes as a `cog` payload; `src/map/render.ts` lazily loads `@deck.gl/mapbox` +
 `@developmentseed/deck.gl-geotiff` on the first COG layer (never in the first paint) and mounts one
-`MapboxOverlay` over MapLibre. `ctx.raster.load` exists only in its whole-file `{ asset }` form — its
-`window`/`level` variants need the CogStream path that `ctx.raster.window` already covers for reading.
+`MapboxOverlay` over MapLibre. `ctx.raster.load` is implemented in whole-file form and, since #75, with
+`window`/`level`: the whole asset is fetched, the requested window decoded, and the window re-encoded as a
+f64 COG for `ctx.map.addLayer` (range-read economics stay in `ctx.raster.window`). `readBand` normalizes
+nodata to `NaN`, so scripts never branch on a file's sentinel value.
 
 ## 4. `ctx.vector`
 

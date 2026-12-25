@@ -34,7 +34,9 @@ export function CodeEditor({ value, onChange, onRun, onReady }: CodeEditorProps)
             insertAtCursor(text: string) {
               const selection = editor.getSelection();
               if (selection === null) return;
-              editor.executeEdits("catalogue", [{ range: selection, text, forceMoveMarkers: true }]);
+              editor.executeEdits("catalogue", [
+                { range: selection, text, forceMoveMarkers: true },
+              ]);
               editor.focus();
             },
           });

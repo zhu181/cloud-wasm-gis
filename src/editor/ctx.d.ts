@@ -128,15 +128,29 @@ interface RasterApi {
 
   /** Whole-file fetch of one asset's COG bytes — the road to
    *  `ctx.map.addLayer(name, bytes)`. Costs the whole file, so `window()` stays
-   *  the default read path (ctx-api §3). */
-  load(item: StacItem, opts?: { asset?: string }): Promise<CogBytes>;
+   *  the default read path (ctx-api §3). With `window` (WGS84 bbox) and/or
+   *  `level`, the whole file is still fetched, but only the requested window
+   *  is decoded and re-encoded as a f64 COG (#75) — a smaller, correctly
+   *  georeferenced layer for addLayer. Range-read economics remain in
+   *  `window()`; a load without window/level returns the file untouched. */
+  load(
+    item: StacItem,
+    opts?: {
+      asset?: string; // default "visual" | first raster asset
+      window?: BBox; // decode only this WGS84 window, re-encode as COG
+      level?: number; // overview index (0 = full resolution)
+    },
+  ): Promise<CogBytes>;
 
   /** Parse in-memory COG bytes into a handle for band reads. The wasm module
    *  loads on first use, so this is async even though the parse itself is a
    *  synchronous kernel call (ctx-api §3). Dispose the handle when done. */
   open(bytes: CogBytes | ArrayBuffer): Promise<RasterHandle>;
 
-  /** One band as row-major f64 — a copy that survives the handle (ctx-api §3). */
+  /** One band as row-major f64 — a copy that survives the handle (ctx-api §3).
+   *  Normalized (#75): every pixel equal to the file's nodata reads as NaN,
+   *  so scripts branch on `Number.isNaN` instead of a sentinel; the handle
+   *  still reports the original nodata. */
   readBand(handle: RasterHandle, band: number): Float64Array;
 
   /** Min/max/mean over a band's valid pixels (NaN and nodata skipped), plus

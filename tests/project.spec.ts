@@ -72,12 +72,10 @@ test("export produces a .cwgp download, and import restores it on a fresh page",
 
 test("importing a non-project file fails with a sentence, not a crash", async ({ page }) => {
   await page.goto("/");
-  await page
-    .getByTestId("import-project")
-    .setInputFiles({
-      name: "not-a-project.cwgp",
-      mimeType: "application/zip",
-      buffer: Buffer.from("hello"),
-    });
+  await page.getByTestId("import-project").setInputFiles({
+    name: "not-a-project.cwgp",
+    mimeType: "application/zip",
+    buffer: Buffer.from("hello"),
+  });
   await expect(page.getByTestId("project-notice")).toContainText("not a zip archive");
 });

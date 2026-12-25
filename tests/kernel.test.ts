@@ -94,7 +94,9 @@ describe("ctx.run.tool — the manifest adapter (#76)", () => {
     ]);
     expect(calls[0]!.input).toEqual(["input.tif"]);
 
-    await expect(api.tool("slope", { input: new ArrayBuffer(4), nonsense: 1 })).rejects.toMatchObject({
+    await expect(
+      api.tool("slope", { input: new ArrayBuffer(4), nonsense: 1 }),
+    ).rejects.toMatchObject({
       code: "INVALID_INPUT",
       message: expect.stringContaining("nonsense"),
     });
@@ -111,18 +113,22 @@ describe("ctx.run.tool — the manifest adapter (#76)", () => {
     ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("radians") });
     await expect(api.tool("reproject_raster", { epsg: 3857 })).rejects.toMatchObject({
       code: "INVALID_INPUT",
-      message: expect.stringContaining("needs \"input\""),
+      message: expect.stringContaining('needs "input"'),
     });
   });
 
   it("confines path-shaped params to /work", async () => {
     const api = createRunApi(runtime(), { load: async () => fakeKernel(() => ok()).kernel });
-    await expect(
-      api.tool("raster_summary_stats", { input: "/etc/passwd" }),
-    ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("outside /work") });
+    await expect(api.tool("raster_summary_stats", { input: "/etc/passwd" })).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      message: expect.stringContaining("outside /work"),
+    });
     await expect(
       api.tool("raster_summary_stats", { input: "/work/../etc/passwd" }),
-    ).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("climbs out") });
+    ).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+      message: expect.stringContaining("climbs out"),
+    });
   });
 
   it("injects --output for a file-producing tool and keeps the caller's own", async () => {
@@ -146,7 +152,10 @@ describe("ctx.run.tool — the manifest adapter (#76)", () => {
     const api = createRunApi(runtime(), { load });
 
     await expect(
-      api.tool("clip_raster_to_polygon", { input: new ArrayBuffer(4), polygons: new ArrayBuffer(4) }),
+      api.tool("clip_raster_to_polygon", {
+        input: new ArrayBuffer(4),
+        polygons: new ArrayBuffer(4),
+      }),
     ).rejects.toMatchObject({
       code: "EMPTY_RESULT",
       hint: expect.stringContaining("--output"),

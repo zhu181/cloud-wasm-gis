@@ -40,7 +40,11 @@ export interface CatalogueHit {
 }
 
 /** Case-insensitive substring match over id, summary and category. */
-export function searchCatalogue(query: string, category?: string, limit = CATALOGUE_LIMIT): CatalogueHit {
+export function searchCatalogue(
+  query: string,
+  category?: string,
+  limit = CATALOGUE_LIMIT,
+): CatalogueHit {
   const needle = query.trim().toLowerCase();
   const scoped =
     category === undefined
@@ -61,7 +65,11 @@ export function searchCatalogue(query: string, category?: string, limit = CATALO
       entry.id === needle ? 0 : entry.id.startsWith(needle) ? 1 : entry.id.includes(needle) ? 2 : 3;
     return rank(a) - rank(b) || a.id.localeCompare(b.id);
   });
-  return { total: matches.length, shown: Math.min(matches.length, limit), entries: matches.slice(0, limit) };
+  return {
+    total: matches.length,
+    shown: Math.min(matches.length, limit),
+    entries: matches.slice(0, limit),
+  };
 }
 
 const SAFETY = [
@@ -69,7 +77,7 @@ const SAFETY = [
   "Outputs are capped: 50 files and 256 MiB per run, stdout at 64 KiB with a truncation line.",
   "There is no security sandbox: a tool is native code in the worker, and it reads whatever URL you hand it.",
   "Params are strict: unknown keys, out-of-range enum values and string-where-number-expected are errors, never coerced.",
-  'In-place tools (inplace_add, …) cannot be used through ctx.tool: their result never leaves the guest. Copy to a new output instead.',
+  "In-place tools (inplace_add, …) cannot be used through ctx.tool: their result never leaves the guest. Copy to a new output instead.",
 ];
 
 /** The `tools` section of get_ctx_api. */

@@ -50,15 +50,7 @@ export const MAX_SCRIPT_CHARS = 200_000;
 /** Above this, a tool result would be a payload, not an answer: use the page. */
 export const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
 
-export const CTX_SECTIONS = [
-  "stac",
-  "raster",
-  "map",
-  "run",
-  "plugin",
-  "openeo",
-  "tools",
-] as const;
+export const CTX_SECTIONS = ["stac", "raster", "map", "run", "plugin", "openeo", "tools"] as const;
 export type CtxSection = (typeof CTX_SECTIONS)[number];
 
 /**
@@ -85,7 +77,7 @@ const RUN_SCRIPT_DESCRIPTION =
   "Run a JavaScript script against the browser's GIS runtime. `ctx` is the only global (see get_ctx_api). Returns logs, the STAC items produced, the ids of layers added to the map, and descriptors of downloadable artifacts. Typical script: `const items = await ctx.stac.search({...}); const r = await ctx.run('ndvi', {input: items[0]}); await ctx.map.addLayer(r, {name: 'NDVI'});`";
 
 const GET_CTX_API_DESCRIPTION =
-  "Return the reference for `ctx` (stac, raster, map, run, plugin, openeo, tools). Pass `section` to get one part — `raster` covers window/load/open/readBand/stats/writeCOG. `section: \"tools\"` lists the 1066-tool catalogue; add `query` and `category` to get a tool's params instead of the whole id list.";
+  'Return the reference for `ctx` (stac, raster, map, run, plugin, openeo, tools). Pass `section` to get one part — `raster` covers window/load/open/readBand/stats/writeCOG. `section: "tools"` lists the 1066-tool catalogue; add `query` and `category` to get a tool\'s params instead of the whole id list.';
 
 const GET_ARTIFACT_DESCRIPTION =
   "Return one artifact's bytes as base64, by `name` from a run_script result. A layer's raster and its provenance Item can share a `name`; pass `kind` to pick one. Omit `runId` for the most recent Run that registered at least one artifact. Results are capped at 4 MiB; larger artifacts must be downloaded from the page.";
@@ -168,10 +160,14 @@ export function createAgentTools(
         type: "object",
         properties: {
           section: { enum: [...CTX_SECTIONS] },
-          query: { type: "string", description: "section=tools only: filter by id, summary or category" },
+          query: {
+            type: "string",
+            description: "section=tools only: filter by id, summary or category",
+          },
           category: {
             type: "string",
-            description: "section=tools only: restrict to one catalogue category (Raster, Vector, …)",
+            description:
+              "section=tools only: restrict to one catalogue category (Raster, Vector, …)",
           },
         },
       },

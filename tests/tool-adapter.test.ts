@@ -26,7 +26,6 @@ import {
 import { catalogueSection, formatEntry, searchCatalogue } from "../src/agent/catalogue.ts";
 import { callSkeleton, toolLiteralPrefix } from "../src/editor/catalogue-ui.ts";
 
-
 describe("the generated catalogue", () => {
   it("covers the whole shipped kernel", () => {
     expect(TOOL_CATALOGUE.length).toBe(1066);
@@ -92,12 +91,14 @@ describe("translateParams", () => {
   });
 
   it("rejects a string where the manifest says number — no coercion", () => {
-    expect(() => translateParams("slope", { input: bytes(), z_factor: "2" })).toThrow(/is a number/);
+    expect(() => translateParams("slope", { input: bytes(), z_factor: "2" })).toThrow(
+      /is a number/,
+    );
   });
 
   it("rejects a non-boolean for a bool param", () => {
-    const boolTool = TOOL_CATALOGUE.find(
-      (entry) => entry.params.some((param) => param.kind === "bool" && param.name !== "output"),
+    const boolTool = TOOL_CATALOGUE.find((entry) =>
+      entry.params.some((param) => param.kind === "bool" && param.name !== "output"),
     )!;
     const param = boolTool.params.find((p) => p.kind === "bool")!;
     expect(() => translateParams(boolTool.id, { [param.name]: "yes" })).toThrow(/bool/);

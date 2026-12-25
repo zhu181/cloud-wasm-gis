@@ -100,7 +100,12 @@ function registerToolProviders(): void {
         const entry = idMatch?.[1] !== undefined ? TOOL_BY_ID.get(idMatch[1]) : undefined;
         if (entry === undefined) return null;
         return {
-          range: new monaco.Range(position.lineNumber, start + 1, position.lineNumber, line.length + 1),
+          range: new monaco.Range(
+            position.lineNumber,
+            start + 1,
+            position.lineNumber,
+            line.length + 1,
+          ),
           contents: [{ value: toolMarkdown(entry) }],
         };
       },

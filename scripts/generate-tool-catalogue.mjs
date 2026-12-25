@@ -29,7 +29,8 @@ const generatedFile = join(root, "src", "generated", "tool-catalogue.ts");
 const force = process.argv.includes("--force");
 
 /** A default that proves nobody ran this tool with real data. */
-const FILE_EXTENSION = /\.(tif|tiff|tff|shp|geojson|json|csv|txt|gpkg|parquet|pmtiles|pdf|las|laz|html|png|xyz|grd|img|nc|zip|gdb)$/i;
+const FILE_EXTENSION =
+  /\.(tif|tiff|tff|shp|geojson|json|csv|txt|gpkg|parquet|pmtiles|pdf|las|laz|html|png|xyz|grd|img|nc|zip|gdb)$/i;
 const isPlaceholderDefault = (value) => {
   if (typeof value !== "string") return false;
   const text = value.trim();
@@ -103,9 +104,7 @@ async function main() {
   try {
     cliBytes = await read(wasmPath);
   } catch {
-    console.error(
-      "[tool-catalogue] the vendored CLI is missing — run `npm run vendor:wasm` first",
-    );
+    console.error("[tool-catalogue] the vendored CLI is missing — run `npm run vendor:wasm` first");
     process.exitCode = 1;
     return;
   }

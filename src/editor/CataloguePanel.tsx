@@ -7,7 +7,11 @@
 // not manifest data) and lives next to the list it qualifies.
 
 import { useMemo, useState } from "react";
-import { TOOL_CATALOGUE, TOOL_CATALOGUE_VERSION, type CatalogueEntry } from "../generated/tool-catalogue.ts";
+import {
+  TOOL_CATALOGUE,
+  TOOL_CATALOGUE_VERSION,
+  type CatalogueEntry,
+} from "../generated/tool-catalogue.ts";
 import { callSkeleton } from "./catalogue-ui.ts";
 
 const SHOWN_LIMIT = 60;
@@ -28,7 +32,10 @@ function ToolRow(props: { entry: CatalogueEntry; onInsert: (text: string) => voi
       >
         <span className="tool-id">{entry.id}</span>
         {entry.unvalidated ? (
-          <span className="badge" title="A manifest default is a placeholder: nobody has run this end to end">
+          <span
+            className="badge"
+            title="A manifest default is a placeholder: nobody has run this end to end"
+          >
             unvalidated
           </span>
         ) : null}
