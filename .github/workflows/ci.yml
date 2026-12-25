@@ -39,6 +39,15 @@ jobs:
         run: npm run audit
       - name: Format, lint and types
         run: npm run check
+      # #83's documentation bar: the ctx reference and the declarations must
+      # agree, and the generated examples must be current with src/gallery.ts.
+      - name: Docs drift (ctx-api.md ↔ ctx.d.ts)
+        run: npm run check:docs
+      - name: Regenerate examples and fail on a dirty tree
+        run: |
+          npm run examples
+          git diff --exit-code -- public/examples \
+            || { echo "::error::public/examples is stale — run npm run examples and commit"; exit 1; }
       - name: Unit tests
         run: npm test
 

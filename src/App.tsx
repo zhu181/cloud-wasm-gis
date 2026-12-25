@@ -14,6 +14,7 @@ import {
 import { forgetJob, isStoredJob, loadJobs, rememberJob, type StoredJob } from "./jobs.ts";
 import { createJobPoller, isSettled, type JobStatus } from "./jobsPolling.ts";
 import type { PluginIdentity } from "./plugins.ts";
+import { GALLERY, type GalleryExample } from "./gallery.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
@@ -28,6 +29,7 @@ import {
 import { saveArtifact } from "./map/download.ts";
 import { LoginPanel } from "./shell/LoginPanel.tsx";
 import { JobPanel } from "./shell/JobPanel.tsx";
+import { GalleryPanel } from "./shell/GalleryPanel.tsx";
 import { PluginPanel } from "./shell/PluginPanel.tsx";
 import { Explorer } from "./shell/Explorer.tsx";
 import { Splitter } from "./shell/Splitter.tsx";
@@ -886,6 +888,23 @@ export default function App() {
     ]);
   }
 
+  /**
+   * Open a gallery example (#83): fetch its project file and take the exact
+   * import path a user's file takes, so the gallery cannot drift from the
+   * reader. A 404 here is a broken gallery, not a user error — it says so.
+   */
+  async function openGalleryExample(example: GalleryExample): Promise<void> {
+    const response = await fetch(`examples/${example.id}.cwgp`);
+    if (!response.ok) {
+      setProjectNotice(
+        `the example "${example.title}" is missing from this deployment (${response.status})`,
+      );
+      return;
+    }
+    await importProject(new File([await response.arrayBuffer()], `${example.id}.cwgp`));
+    setLogs((prev) => [...prev.slice(-199), `opened example ${example.id}`]);
+  }
+
   /** Import a `.cwgp` file: parse, then apply it as the one project (#78). */
   async function importProject(file: File): Promise<void> {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1221,6 +1240,10 @@ export default function App() {
               onZoom={zoomToLayer}
             />
             <CataloguePanel onInsert={(text) => editorApiRef.current?.insertAtCursor(text)} />
+            <GalleryPanel
+              examples={GALLERY}
+              onOpen={(example) => void openGalleryExample(example)}
+            />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel
               backend={backend}

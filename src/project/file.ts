@@ -21,10 +21,17 @@ import {
   type ProjectSnapshot,
 } from "./schema.ts";
 
-/** Zip the snapshot and its blobs into the bytes of a `.cwgp` file. */
+/** Zip the snapshot and its blobs into the bytes of a `.cwgp` file.
+ *
+ * `mtime` (milliseconds since the epoch — fflate passes it to `new Date()` —
+ * default now) is passed to fflate so a
+ * generated file can be byte-identical across runs: the gallery's committed
+ * `.cwgp`s are compared with `git diff` in CI (#83), and a zip header that
+ * carries `Date.now()` would dirty the tree on every regeneration. */
 export function writeProjectFile(
   snapshot: ProjectSnapshot,
   blobs: ReadonlyMap<string, ArrayBuffer>,
+  mtime?: number,
 ): Uint8Array {
   const entries: Record<string, Uint8Array> = {
     [MANIFEST_ENTRY]: strToU8(JSON.stringify(snapshot, null, 2)),
@@ -39,7 +46,7 @@ export function writeProjectFile(
   // Level 6: deflate the PNGs and JSON, and COGs too (a COG is already
   // compressed internally, so this mostly costs a pass and saves little; the
   // time is bounded by the file, not by a per-entry policy worth its code).
-  return zipSync(entries, { level: 6 });
+  return zipSync(entries, mtime === undefined ? { level: 6 } : { level: 6, mtime });
 }
 
 export type ReadProjectResult = { ok: true; project: LoadedProject } | { ok: false; error: string };
