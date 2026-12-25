@@ -12,14 +12,15 @@
  *   npx vp build && npx vp preview --port 4173   # in one shell
  *   node scripts/measure-budget.mjs              # in another
  *
- * APP_URL overrides the default (http://localhost:4173/cloud-wasm-gis/).
+ * APP_URL overrides the default (http://localhost:4173/ — the site is served
+ * from the origin root, ADR-0018: `base: "/"` in vite.config.ts).
  * HTTPS_PROXY (e.g. http://127.0.0.1:40000) sends the browser's traffic through
  * a proxy — useful where the direct route to S3 is throttled, and recorded in
  * the output so a proxied number is never mistaken for a bare-metal one.
  */
 import { chromium } from "@playwright/test";
 
-const APP_URL = process.env.APP_URL ?? "http://localhost:4173/cloud-wasm-gis/";
+const APP_URL = process.env.APP_URL ?? "http://localhost:4173/";
 const BUDGET_MS = 2000;
 
 const PROXY = process.env.HTTPS_PROXY ?? process.env.https_proxy ?? "";

@@ -265,11 +265,16 @@ export default function App() {
   useEffect(() => {
     const client = createWorkerClient({
       onMessage: (msg: FromWorker) => handleMessage(msg),
-      onWorkerError: (error) => {
-        setRunning(false);
-        setRunError(error.message);
-        setLastRun({ status: "error", ms: sinceRunStart() });
-        startedAtRef.current = null;
+      onWorkerError: (error, info) => {
+        // A worker replaced after an OOM already reported the run's failure in
+        // `error`; an idle death has no run to blame. Only a crash mid-run
+        // with no terminal message (yet) lands here as a run failure (#71).
+        if (info.runActive) {
+          setRunning(false);
+          setRunError(error.message);
+          setLastRun({ status: "error", ms: sinceRunStart() });
+          startedAtRef.current = null;
+        }
         setWorkerFacts((prev) => ({ ...prev, phase: "died", runId: null, startedAt: null }));
       },
     });
@@ -736,6 +741,14 @@ export default function App() {
             layerCount={layers.length}
             logCount={logs.length}
             onRun={() => runScript(code, { kind: "button" })}
+            onCancel={() => {
+              const runId = runIdRef.current;
+              if (runId === null) return;
+              workerRef.current?.cancel(runId);
+              // The terminal message arrives from the worker; the rail says so
+              // immediately, because a cooperative cancel can take a moment.
+              setLogs((prev) => [...prev.slice(-199), "cancel requested"]);
+            }}
             onSample={() => setCode(OPENEO_SCRIPT)}
             onClear={() => setLogs([])}
             onCopy={() => {

@@ -23,12 +23,21 @@ export interface CtxRunHooks {
   isCancelled: () => boolean;
   /** Merged tool/stdout lines for the console pane. */
   stdout: string[];
-  /** Registers the resolver the bus calls when the main thread acks a layer
-   *  (`layerAdded`, worker-protocol §2). */
-  registerLayerAck: (layerRequestId: string, resolve: (layerId: string) => void) => void;
-  /** Registers the resolver the bus calls once the map has moved (`fitDone`,
-   *  worker-protocol §2). */
-  registerFitAck: (fitRequestId: string, resolve: () => void) => void;
+  /** Registers the settle pair the bus calls when the main thread acks a layer
+   *  (`layerAdded`, worker-protocol §2) — and rejects with CANCELED when the
+   *  run ends without an ack. */
+  registerLayerAck: (
+    layerRequestId: string,
+    resolve: (layerId: string) => void,
+    reject: (reason: unknown) => void,
+  ) => void;
+  /** Registers the settle pair the bus calls once the map has moved (`fitDone`,
+   *  worker-protocol §2); rejected with CANCELED when the run ends first. */
+  registerFitAck: (
+    fitRequestId: string,
+    resolve: () => void,
+    reject: (reason: unknown) => void,
+  ) => void;
   /** Plugins uploaded this session, by name (worker-protocol §2 `plugin`). */
   plugins?: ReadonlyMap<string, ArrayBuffer>;
   /** The pasted openEO token, when the page has one (ADR-0010). Read-only from
@@ -89,9 +98,14 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       checkCancel();
       const request = (payload: ReturnType<typeof pngLayerPayload>, bbox: BBox) => {
         const layerRequestId = crypto.randomUUID();
-        const ack = new Promise<string>((resolve) =>
-          hooks.registerLayerAck(layerRequestId, resolve),
+        const ack = new Promise<string>((resolve, reject) =>
+          hooks.registerLayerAck(layerRequestId, resolve, reject),
         );
+        // The script may hand the promise off without awaiting it (fire and
+        // forget is legal); a run-end rejection then must not surface as an
+        // unhandled rejection, which would poison the whole page. The script's
+        // own `await` still observes it.
+        ack.catch(() => undefined);
         hooks.post({
           type: "layer",
           runId: hooks.runId,
@@ -155,7 +169,10 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       // camera has actually moved, so `await` orders the next statement after
       // the fit rather than after the postMessage (§3b).
       const fitRequestId = crypto.randomUUID();
-      const ack = new Promise<void>((resolve) => hooks.registerFitAck(fitRequestId, resolve));
+      const ack = new Promise<void>((resolve, reject) =>
+        hooks.registerFitAck(fitRequestId, resolve, reject),
+      );
+      ack.catch(() => undefined); // see the addLayer note: fire-and-forget is legal
       hooks.post({
         type: "fit",
         runId: hooks.runId,

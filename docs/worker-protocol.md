@@ -123,7 +123,14 @@ Semantics, per message:
 | `result` | Terminal success. `item` is the ADR-0005 normalisation of the run's final output; `stdout` is the merged tool/stdout array for the console pane. |
 | `error` | Terminal failure. Exactly one of `result`/`error` arrives per `runId`; after either, the run is over and the next `run` is accepted. |
 
-**Worker death.** After a budget overrun, a crash, or cancel escalation the worker is terminated (ctx-api §10 rule 6). Main detects it (`worker.onerror` / no `ready` on restart) and **synthesises** the terminal message locally: `error { code: "PLUGIN_TRAP", message: "worker terminated", hint: "wasm kernel reloading" }` (or `code: "CANCELED"` if a cancel was pending), then recreates the worker, re-sends `init` and all uploaded plugins. A plugin that merely *traps* does not kill the worker — the trap is caught and returned in `PluginResult.trap` (ctx-api §5); only a `_start` that never returns, an OOM, or an explicit cancel ends the worker. The ~24 MB wasm reload is the accepted cost (ADR-0004).
+**Worker death.** After a budget overrun, a crash, an out-of-memory run, or cancel escalation the worker is terminated (ctx-api §10
+rule 6). Main detects it (`worker.onerror` / an `error` carrying `oom: true` / no `ready` on restart) and **synthesises** the
+terminal message locally: `error { code: "PLUGIN_TRAP", message: "worker crashed — layers already on the map stay; re-run your
+script for anything it had not finished", hint: "the worker was replaced; the wasm kernel reloads on the next run" }` (or
+`code: "CANCELED"` if a cancel was pending), then recreates the worker, re-sends `init` and all uploaded plugins. Two cases do
+not synthesise anything: an **idle** death (#71) — no run to blame, so the worker is simply replaced before the next `run` — and
+an **OOM** the worker already reported, which arrives as `error { code: "QUOTA", message: "worker ran out of memory — history
+preserved", oom: true }`; main delivers that message and then replaces the worker. A plugin that merely *traps* does not kill the worker — the trap is caught and returned in `PluginResult.trap` (ctx-api §5); only a `_start` that never returns, an OOM, or an explicit cancel ends the worker. The ~24 MB wasm reload is the accepted cost (ADR-0004).
 
 ### Transferables
 
@@ -173,7 +180,11 @@ worker:  resolves the script's promise with "lyr_7"
   in the first paint (they would roughly double the initial bundle for a feature most runs do not touch).
 
 - The `LayerHandle` is an **opaque id**, not a reference: wasm memory stays in the worker, map objects stay on main; the handle is only a correlation key for `ctx.map.removeLayer(id)` (which follows the same request/ack shape) and for the layer panel's remove buttons (main-side registry lookup, then a `removeLayer` command if the worker must forget it too).
-- If the run is cancelled after some `layerAdded` acks, those layers stay (ctx-api §7); pending, unacked `layer` requests at cancel time are dropped and their promises reject with `CANCELED`.
+- If the run is cancelled after some `layerAdded` acks, those layers stay (ctx-api §7); pending, unacked `layer` requests at
+  cancel time are dropped and their promises reject with `CANCELED` — immediately on `cancel` (#71), and again for whatever is
+  still pending when the run ends for any other reason (`result`/`error`). A script that hands the promise off without awaiting
+  it never sees an unhandled rejection: the ack carries a no-op handler of its own, and the script's `await` still observes the
+  rejection.
 - Attribution is preserved end-to-end because the `layer` message carries the ADR-0005 `item`; the layer panel shows provenance from main-side state, never by asking the worker.
 
 ---

@@ -33,7 +33,10 @@ export interface WorkerClientDeps {
 
 export interface WorkerClientEvents {
   onMessage(msg: FromWorker): void;
-  onWorkerError?(error: Error): void;
+  /** The worker died (a crash, or an OOM reported in `error`). `runActive`
+   *  says whether a run was in flight: an idle death costs nothing but the
+   *  wasm reload, so main only reports it instead of blaming the run (#71). */
+  onWorkerError?(error: Error, info: { runActive: boolean }): void;
 }
 
 export interface WorkerClient {
@@ -95,11 +98,31 @@ export function createWorkerClient(
       handle(worker, event.data);
     });
     worker.addEventListener("error", (event) => {
-      events.onWorkerError?.(new Error(event.message || "worker crashed"));
-      if (active !== null) kill(worker, active.runId, "PLUGIN_TRAP", "worker crashed");
+      if (worker !== current) return; // a stale worker's last gasp
+      const runActive = active !== null;
+      events.onWorkerError?.(new Error(event.message || "worker crashed"), { runActive });
+      if (runActive) {
+        kill(
+          worker,
+          active!.runId,
+          "PLUGIN_TRAP",
+          "worker crashed — layers already on the map stay; re-run your script for anything it had not finished",
+        );
+        return;
+      }
+      // Idle death (#71): a dead worker would make the next Run hang forever,
+      // so it is replaced here, before anyone notices. Nothing to report as a
+      // run failure — `onWorkerError` above already told the page.
+      replace(worker);
     });
     handshake(worker);
     return worker;
+  };
+
+  /** Terminates a worker and starts its successor, replaying the handshake. */
+  const replace = (worker: WorkerLike): void => {
+    worker.terminate();
+    current = spawn();
   };
 
   const disarm = (run: ActiveRun): void => {
@@ -117,8 +140,7 @@ export function createWorkerClient(
     if (active === null || active.runId !== runId) return;
     disarm(active);
     active = null;
-    worker.terminate();
-    current = spawn();
+    replace(worker);
     events.onMessage({
       type: "error",
       runId,
@@ -131,6 +153,7 @@ export function createWorkerClient(
   };
 
   const handle = (worker: WorkerLike, msg: FromWorker): void => {
+    if (worker !== current) return; // a message from a replaced worker
     if (msg.type === "pluginStarted" && active !== null && active.runId === msg.runId) {
       active.pluginRunning = true;
       active.watchdog = setTimeout(() => {
@@ -149,6 +172,10 @@ export function createWorkerClient(
       }
     }
     events.onMessage(msg);
+    // An OOM leaves the guest instance unusable (ctx-api §10 rule 6): the
+    // worker reports it with `oom`, and main replaces it after the page has
+    // the error — the run's history and the map's layers survive the swap.
+    if (msg.type === "error" && msg.error.oom === true) replace(worker);
   };
 
   let current: WorkerLike = spawn();
