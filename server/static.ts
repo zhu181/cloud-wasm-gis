@@ -11,6 +11,8 @@
 // global counter would need a Durable Object and is not worth the latency for
 // this prototype.
 
+import { withSecurityHeaders } from "./security.ts";
+
 interface Fetcher {
   fetch(request: Request): Promise<Response>;
 }
@@ -24,6 +26,9 @@ interface Env {
   BACKEND: Fetcher;
   /** Absent under `vp dev` and in unit tests; production has the binding. */
   API_RATE_LIMITER?: RateLimiter;
+  /** Cross-origin dev backend (BACKEND_URL); empty/absent in production, where
+   *  the backend is reached over the service binding at the same origin. */
+  BACKEND_URL?: string;
 }
 
 const RATE_LIMIT_EXEMPT = new Set(["/api/health"]);
@@ -67,19 +72,27 @@ async function checkRateLimit(request: Request, env: Env): Promise<Response | nu
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    // #72: every response leaves this Worker with the same header set. The CSP
+    // has to cover the document and the API alike, because the page and its
+    // API share one origin (ADR-0018).
+    const options = {
+      backendOrigin: env.BACKEND_URL ?? null,
+      pathname: new URL(request.url).pathname,
+    };
+
     const limited = await checkRateLimit(request, env);
-    if (limited) return limited;
+    if (limited) return withSecurityHeaders(limited, options);
 
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
       try {
-        return await env.BACKEND.fetch(request);
+        return withSecurityHeaders(await env.BACKEND.fetch(request), options);
       } catch (error) {
         console.error(`[static-worker] backend fetch failed: ${String(error)}`);
-        return json({ error: "backend unavailable" }, 502);
+        return withSecurityHeaders(json({ error: "backend unavailable" }, 502), options);
       }
     }
 
-    return env.ASSETS.fetch(request);
+    return withSecurityHeaders(await env.ASSETS.fetch(request), options);
   },
 };

@@ -1,9 +1,9 @@
 # Static site Worker (ADR-0018).
 #
-# `dist/` is served by Workers Static Assets; only `/api/*` runs the small
-# forwarding Worker, which sends API traffic to the thin backend over a service
-# binding. The custom domain is the public origin (`gis.zhu12345.us.ci`), so the
-# page and its API share one origin and `config.json` can use `backendUrl: ""`.
+# `dist/` is served by Workers Static Assets; the small forwarding Worker sends
+# API traffic to the thin backend over a service binding. The custom domain is
+# the public origin (`gis.zhu12345.us.ci`), so the page and its API share one
+# origin and `config.json` can use `backendUrl: ""`.
 name = "cloud-wasm-gis"
 main = "server/static.ts"
 compatibility_date = "2026-12-01"
@@ -14,7 +14,11 @@ preview_urls = false
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+# #72: every request runs the Worker, not just `/api/*`, because the security
+# headers (CSP and friends) are applied there and must cover the document, the
+# assets and the API alike. Serving assets straight from the edge would ship
+# `dist/` with no policy at all.
+run_worker_first = true
 
 [[routes]]
 pattern = "gis.zhu12345.us.ci"

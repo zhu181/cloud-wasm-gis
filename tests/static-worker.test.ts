@@ -87,3 +87,85 @@ describe("static Worker", () => {
     expect(await response.json()).toEqual({ error: "backend unavailable" });
   });
 });
+
+describe("security headers (#72)", () => {
+  it("puts the policy on the document, the assets and the API alike", async () => {
+    const e = env();
+    const doc = await worker.fetch(request("/"), e);
+    const asset = await worker.fetch(request("/assets/index.js"), e);
+    const api = await worker.fetch(request("/api/health"), e);
+
+    for (const response of [doc, asset, api]) {
+      const csp = response.headers.get("Content-Security-Policy") ?? "";
+      expect(csp).toContain("default-src 'self'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+      expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+      expect(response.headers.get("Strict-Transport-Security")).toContain("max-age=");
+    }
+  });
+
+  it("keeps 'unsafe-eval' off the main thread, and allows wasm it does compile", async () => {
+    const response = await worker.fetch(request("/"), env());
+    const csp = response.headers.get("Content-Security-Policy") ?? "";
+    // Verified in Chromium: without 'wasm-unsafe-eval' the COG decoder's
+    // WebAssembly.compile is blocked on the main thread.
+    expect(csp).toContain("'wasm-unsafe-eval'");
+    expect(csp).not.toContain("'unsafe-eval'");
+    // Inline styles are MapLibre's runtime styles, which cannot be hashed.
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'none'");
+  });
+
+  it("relaxes the policy for the sandbox worker only (ADR-0006)", async () => {
+    // Verified in Chromium: a module worker inherits the document policy, so
+    // the worker's own header is what lets `new Function` run — and only there.
+    const sandbox = await worker.fetch(request("/assets/script-worker-DZJ8olI-.js"), env());
+    expect(sandbox.headers.get("Content-Security-Policy")).toContain("'unsafe-eval'");
+
+    for (const path of ["/assets/index-CpQ0geau.js", "/assets/editor.worker-uluNhpFQ.js"]) {
+      const other = await worker.fetch(request(path), env());
+      expect(other.headers.get("Content-Security-Policy")).not.toContain("'unsafe-eval'");
+    }
+  });
+
+  it("allows exactly the data origins the page fetches from", async () => {
+    const response = await worker.fetch(request("/"), env());
+    const csp = response.headers.get("Content-Security-Policy") ?? "";
+    expect(csp).toContain("https://earth-search.aws.element84.com");
+    expect(csp).toContain("https://planetarycomputer.microsoft.com");
+    expect(csp).toContain("https://openeo.dataspace.copernicus.eu");
+    expect(csp).toContain("worker-src 'self' blob:");
+    expect(csp).toContain("img-src 'self' blob: data:");
+  });
+
+  it("adds a cross-origin dev backend to connect-src when configured", async () => {
+    const same = await worker.fetch(request("/"), env());
+    expect(same.headers.get("Content-Security-Policy")).not.toContain("http://localhost:8787");
+
+    const dev = await worker.fetch(request("/"), env({ BACKEND_URL: "http://localhost:8787" }));
+    expect(dev.headers.get("Content-Security-Policy")).toContain("http://localhost:8787");
+  });
+
+  it("keeps the upstream Content-Type — bytes stay bytes", async () => {
+    const e = env({
+      ASSETS: {
+        fetch: vi.fn(
+          async () => new Response("binary", { headers: { "Content-Type": "image/png" } }),
+        ),
+      },
+    });
+    const response = await worker.fetch(request("/tile.png"), e);
+    expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("Content-Security-Policy")).toBeTruthy();
+  });
+
+  it("does not break cross-origin isolation the page needs, nor add COEP it cannot use", async () => {
+    const response = await worker.fetch(request("/"), env());
+    expect(response.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
+    // require-corp would block the CORS-less S3 tiles MapLibre loads.
+    expect(response.headers.get("Cross-Origin-Embedder-Policy")).toBeNull();
+  });
+});
