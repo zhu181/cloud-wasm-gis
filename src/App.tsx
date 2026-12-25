@@ -12,6 +12,7 @@ import {
 } from "./editor/sample.ts";
 
 import { forgetJob, isStoredJob, loadJobs, rememberJob, type StoredJob } from "./jobs.ts";
+import { createJobPoller, isSettled, type JobStatus } from "./jobsPolling.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
@@ -221,6 +222,17 @@ export default function App() {
   const [hasToken, setHasToken] = useState(false);
   // Job ids submitted from this browser (ADR-0015): memory of the id, nothing else.
   const [jobs, setJobs] = useState<StoredJob[]>(loadJobs);
+  // #80: the panel polls CDSE for status within its limits. `expired` stops the
+  // poller and asks for a re-paste; credits come along when CDSE reports them.
+  const [tokenState, setTokenState] = useState<"present" | "absent" | "expired">("absent");
+  const [credits, setCredits] = useState<number | null>(null);
+  // Status by job id, this session only (ADR-0015 keeps the stored entry
+  // id-only; the server owns status, so a reload simply asks again).
+  const [jobStatuses, setJobStatuses] = useState<ReadonlyMap<string, JobStatus>>(() => new Map());
+  // The poller reads statuses through a ref: a status update must not restart
+  // the timer (that would reset the backoff on every single poll).
+  const jobStatusesRef = useRef<ReadonlyMap<string, JobStatus>>(jobStatuses);
+  jobStatusesRef.current = jobStatuses;
   // Run history (#79): newest first; persisted in the project snapshot.
   const [runHistory, setRunHistory] = useState<StoredRun[]>([]);
   // Boot restore (#78): applied once, after the legacy migration; `false`
@@ -534,6 +546,30 @@ export default function App() {
   useEffect(() => {
     if (restored) saverRef.current?.schedule();
   }, [restored, code, bbox, layers, runHistory, basemap]);
+
+  // #80: the Jobs panel polls CDSE for job status, within the platform's
+  // limits (src/jobsPolling.ts owns the 12 req/min floor, the single-in-flight
+  // rule and the backoff). The poller lives on the main thread so a poll can
+  // never queue behind a script run, and stops the moment the token is gone,
+  // dead (401 → re-paste prompt) or there is nothing unfinished to watch.
+  useEffect(() => {
+    if (!hasToken || jobs.length === 0) return;
+    const poller = createJobPoller({
+      getToken: () => tokenRef.current,
+      getJobIds: () =>
+        jobs
+          .filter((job) => {
+            const status = jobStatusesRef.current.get(job.id);
+            return status === undefined || !isSettled(status);
+          })
+          .map((job) => job.id),
+      onStatus: (id, status) => setJobStatuses((current) => new Map(current).set(id, status)),
+      onAuthError: () => setTokenState("expired"),
+      onCredits: (budget) => setCredits(budget),
+    });
+    poller.start();
+    return () => poller.stop();
+  }, [hasToken, jobs]);
 
   // Agent tools (docs/design/ai-integration.md §3.4): registered once for the
   // page's lifetime over the worker the Run button already drives. No second
@@ -1144,6 +1180,9 @@ export default function App() {
             />
             <JobPanel
               jobs={jobs}
+              statuses={jobStatuses}
+              tokenState={hasToken ? tokenState : "absent"}
+              credits={credits}
               onResume={(job) => setCode(resumeScript(job))}
               onForget={(id) => setJobs(forgetJob(id))}
             />
@@ -1183,6 +1222,7 @@ export default function App() {
               onToken={(token) => {
                 tokenRef.current = token;
                 setHasToken(true);
+                setTokenState("present"); // a fresh paste clears the expired state (#80)
                 // The worker is where ctx.openeo runs; a fresh worker (after a
                 // plugin timeout) is re-seeded from the client's stored token.
                 workerRef.current?.init({

@@ -43,7 +43,14 @@ The alternative shapes were considered and rejected:
   to an `OPONEO_AUTH` the login panel already explains.
 - The resumable script clips its window to the result's own bbox *and* the drawn AOI: the AOI may have moved
   since submission, and the job's spatial extent is a fact the result carries, not the editor.
-- The panel never polls, so a forgotten job costs nothing until someone asks about it; `Forget` removes the id
+- The panel shows where a remembered job stands: since #80 it polls `GET /jobs/{id}` for status, within CDSE's
+  limits (12 requests per minute and 2 concurrent job processes per user — `src/jobsPolling.ts` keeps one
+  request in flight at a 15 s cadence, backs off on 429/5xx, and stops on 401 so the panel can ask for a fresh
+  paste). The earlier promise that the panel never polls is amended: a status read costs no credits and runs
+  no computation, but it is still a request, so it stops the moment there is nothing unfinished to watch.
+  Re-attaching is still a click that generates a script — nothing submits, fetches results, or spends.
+- The observed status is session memory, not stored state: the entry stays `{ id, title, submittedAt }` and a
+  reload simply asks again, so a stale chip can never outlive the fact it described. `Forget` removes the id
   and leaves the job running on the server, which the button's title says out loud.
 - Job titles are user data written into generated code; `resumeScript` strips backticks, `$` and quotes from the
   layer title so a hostile or merely weird title cannot break the script it is embedded in

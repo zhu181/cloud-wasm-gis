@@ -407,8 +407,10 @@ as `Bearer oidc/CDSE/<token>` (a bare bearer is 403 on `/me`); both were pinned 
 another day, or before a reload — without touching `POST /jobs`. A `submit` also emits a structured log
 payload the shell stores (`{ kind: "openeo-job", job: { id, title, submittedAt } }`, the same side-channel
 `ctx.stac.search` uses for `stac-items`); the job id and title are not secret, the token is. The panel
-turns that into a generated script, never an automatic poll: a resume costs CDSE nothing until the user
-runs it, and `resumeScript` (the editor's "Load script") reuses the result chain from §6b.
+turns that into a generated script, never an automatic submit: a resume costs CDSE nothing until the user
+runs it, and `resumeScript` (the editor's "Load script") reuses the result chain from §6b. Since #80 the
+panel also shows the job's last observed status, read by the shell from `GET /jobs/{id}` within CDSE's limits
+(ADR-0015's amendment); that read is shell behaviour, not part of this API.
 
 Runtime rules: the token is never written to `localStorage`/`IndexedDB`/the URL; `connect` rejects a token whose `exp`
 is in the past before making a request; a 401/403 mid-job raises `CtxError` with `code: "OPONEO_AUTH"` and the UI
