@@ -14,12 +14,15 @@ gate CI enforces — not an aspiration.
   separate Worker reached only through the site Worker's `BACKEND` service binding.
 - **A preview deployment per pull request.** The `preview` job in `.github/workflows/deploy.yml`
   builds the PR's commit and publishes it under a per-PR hostname, so a reviewer clicks the artifact
-  rather than a laptop screenshot. It deploys `wrangler.preview.toml`: a *different* Worker
-  (`cloud-wasm-gis-preview`, workers.dev only, no custom domain, no route, a fifth of the rate-limit
-  budget), and the production `deploy` job carries `if: github.event_name != 'pull_request'` so the
-  public origin is never written from a branch. `CLOUDFLARE_API_TOKEN` therefore needs
-  `Workers Scripts: Edit` on *both* scripts; a token scoped to "specific Workers" fails the preview
-  with 403 `No access to the specified resource` (`tests/deploy.test.ts` pins the job shape).
+  rather than a laptop screenshot. It runs `wrangler preview` against the *real* Worker
+  (`cloud-wasm-gis`), which creates a preview deployment of that Worker under
+  `https://<preview-name>-cloud-wasm-gis.<subdomain>.workers.dev` — a different origin from the custom
+  domain, so the public site is still only ever written by a push to main. The production `deploy`
+  job carries `if: github.event_name != 'pull_request'`. Previews inherit the Worker's assets,
+  `BACKEND` service binding and rate limiter; they do **not** inherit the custom-domain route, so a
+  preview is never reachable at the public hostname. They also share the production rate-limit
+  namespace (there is no separate namespace for previews), so a runaway PR is bounded by the same
+  600/min as the public site (`tests/deploy.test.ts` pins the job shape).
 - **Rollback is redeployment, not surgery.** Every build is immutable and identified by its commit.
   Rolling back means re-running `deploy.yml` on the previous commit; there is no in-place edit of a
   live deployment, and no database to un-migrate.

@@ -33,18 +33,22 @@ test("the production deploy is a push-to-main job, never a pull-request one", ()
   expect(deploy).toMatch(/if: .*github\.event_name != 'pull_request'/);
 });
 
-test("a pull request deploys the preview Worker, not the public origin", () => {
+test("a pull request publishes a preview deployment of the real Worker, not the public origin", () => {
   const preview = jobs().get("preview");
   expect(preview, "deploy.yml has no `preview` job").toBeDefined();
   expect(preview).toContain("github.event_name == 'pull_request'");
-  expect(preview).toContain("wrangler.preview.toml");
-  // The public origin's config must not be what a PR deploys.
-  expect(preview).not.toContain("wrangler.assets.toml");
+  // `wrangler preview` on the real Worker — the same assets, bindings and rate
+  // limiter as production, under a per-PR hostname.
+  expect(preview).toContain("wrangler preview");
+  expect(preview).toContain("--worker-name cloud-wasm-gis");
+  // A PR must not run the production deploy.
+  expect(preview).not.toContain("wrangler deploy");
 
-  const previewConfig = readFileSync(join(root, "wrangler.preview.toml"), "utf8");
-  // No custom domain and no route: a preview must not be reachable at the
-  // public hostname, whatever the deploy job says.
-  expect(previewConfig).not.toContain("custom_domain");
-  expect(previewConfig).not.toContain("[[routes]]");
-  expect(previewConfig).toContain('name = "cloud-wasm-gis-preview"');
+  const assetsConfig = readFileSync(join(root, "wrangler.assets.toml"), "utf8");
+  // A preview must not be reachable at the public hostname: the custom domain
+  // is production-only, and the preview hostname comes from preview URLs.
+  expect(assetsConfig).toContain("preview_urls = true");
+  expect(assetsConfig).toContain("custom_domain = true");
+  // wrangler refuses `preview` without a previews block.
+  expect(assetsConfig).toMatch(/^\[previews\]$/m);
 });

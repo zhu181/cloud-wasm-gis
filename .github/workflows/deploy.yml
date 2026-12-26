@@ -22,10 +22,11 @@ concurrency:
 
 jobs:
   # #84: a preview deployment per pull request, under its own hostname.
-  # It builds and publishes exactly what `deploy` would, on a Worker the public
-  # origin does not use (wrangler.preview.toml), so a reviewer clicks the
-  # artifact instead of trusting a diff. The comment on the PR is the pointer;
-  # the deployment is torn down with the PR.
+  # `wrangler preview` publishes a per-branch preview deployment of the real
+  # Worker (`cloud-wasm-gis`), so a reviewer clicks the artifact instead of
+  # trusting a diff — with the same assets, bindings and rate limiter as
+  # production, and no custom domain or route (wrangler.assets.toml). The
+  # comment on the PR is the pointer; the deployment is torn down with the PR.
   preview:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -40,7 +41,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - name: Deploy the preview Worker
+      - name: Deploy the preview
         id: publish
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -54,19 +55,14 @@ jobs:
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # wrangler prints `Deployed … (https://<name>.<subdomain>.workers.dev)`
-          # on success; that hostname is the preview.
-          if ! npx wrangler deploy --config wrangler.preview.toml | tee deploy.log; then
-            # The preview Worker has its own name, so a CLOUDFLARE_API_TOKEN
-            # scoped to "specific Workers" (rather than all of them) can deploy
-            # the public site and still get 403 "No access to the specified
-            # resource" here. Name the fix, because the wrangler message does not.
-            echo "::error::the preview Worker could not be deployed — see deploy.log above."
-            echo "::error::if it says 'No access to the specified resource', add the account's"
-            echo "::error::'Workers Scripts: Edit' permission to CLOUDFLARE_API_TOKEN, or add"
-            echo "::error::the script 'cloud-wasm-gis-preview' to its Workers allow-list (ADR-0020)."
-            exit 1
-          fi
+          # `wrangler preview` prints the preview hostname; capture it for the
+          # PR comment. It is open beta, so a failure here is reported with
+          # the wrangler message rather than a guessed one.
+          npx wrangler preview \
+            --worker-name cloud-wasm-gis \
+            --name "pr-${{ github.event.pull_request.number }}" \
+            --message "PR #${{ github.event.pull_request.number }} @ ${{ github.event.pull_request.head.sha }}" \
+            | tee deploy.log
           url="$(grep -oE 'https://[A-Za-z0-9.-]+workers\.dev' deploy.log | tail -1)"
           if [ -z "$url" ]; then
             echo "::error::wrangler did not report a preview hostname."

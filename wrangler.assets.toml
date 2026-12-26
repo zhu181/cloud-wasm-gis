@@ -8,7 +8,11 @@ name = "cloud-wasm-gis"
 main = "server/static.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
-preview_urls = false
+# #84: `wrangler preview` gives each PR's deployment its own hostname under
+# preview URLs. That hostname is `<preview>-cloud-wasm-gis.<subdomain>.workers.dev`
+# — a different origin from the custom domain, so the public site is still only
+# written by a push to main.
+preview_urls = true
 
 [assets]
 directory = "./dist"
@@ -41,3 +45,17 @@ namespace_id = "20261212"
 [ratelimits.simple]
 limit = 600
 period = 60
+
+# Preview deployments (ADR-0020, #84).
+#
+# `wrangler preview` publishes a per-branch preview deployment of THIS Worker,
+# under its own *.workers.dev hostname — no custom domain, no route, so the
+# public origin is only ever written by a push to main. The block must exist
+# even though it is empty: wrangler refuses `preview` without it.
+#
+# Everything a preview needs (assets, the BACKEND service binding, the rate
+# limiter) is inherited from the top level. The one thing NOT inherited is a
+# separate rate-limit namespace: previews share the production counters, so a
+# runaway PR is bounded by the same 600/min as the public site. That is the
+# price of previewing the real Worker instead of a stand-in; see ADR-0020.
+[previews]
