@@ -63,7 +63,10 @@ jobs:
             --name "pr-${{ github.event.pull_request.number }}" \
             --message "PR #${{ github.event.pull_request.number }} @ ${{ github.event.pull_request.head.sha }}" \
             | tee deploy.log
-          url="$(grep -oE 'https://[A-Za-z0-9.-]+workers\.dev' deploy.log | tail -1)"
+          # wrangler prints the stable per-PR URL first (`Preview URL:`) and
+          # the immutable per-commit one second (`Unique Deployment URL:`).
+          # The sticky comment points at the stable one: it survives pushes.
+          url="$(grep -oE 'https://[A-Za-z0-9.-]+workers\.dev' deploy.log | head -1)"
           if [ -z "$url" ]; then
             # wrangler prints a `No active Preview URLs` block when the parent
             # Worker's Preview URLs setting is off remotely: enable it once in

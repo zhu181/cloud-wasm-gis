@@ -41,6 +41,9 @@ test("a pull request publishes a preview deployment of the real Worker, not the 
   // limiter as production, under a per-PR hostname.
   expect(preview).toContain("wrangler preview");
   expect(preview).toContain("--worker-name cloud-wasm-gis");
+  // The sticky comment must point at the stable per-PR URL (first line
+  // wrangler prints), not the immutable per-commit one (second line).
+  expect(preview).toContain("| head -1");
   // A PR must not run the production deploy.
   expect(preview).not.toContain("wrangler deploy");
 
