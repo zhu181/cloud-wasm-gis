@@ -2,6 +2,8 @@ import type { LayerExtent, MapLayer } from "./layers.ts";
 import { ARTIFACT_KIND_META, type ArtifactKind } from "./artifacts.ts";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Panel } from "../shell/Panel.tsx";
+import { layerReachability } from "../worker/runner/stac.ts";
+import type { StacItem } from "../worker/protocol.ts";
 
 interface ExportButtonProps {
   testId: string;
@@ -235,11 +237,7 @@ export function LayerPanel({
 }
 
 export interface StacResultsProps {
-  items: readonly {
-    id: string;
-    properties: { datetime?: string; "eo:cloud_cover"?: number; platform?: string };
-    assets?: Record<string, { href: string }>;
-  }[];
+  items: readonly StacItem[];
   selectedId: string | null;
   onSelect(id: string): void;
   onDownload(): void;
@@ -247,6 +245,10 @@ export interface StacResultsProps {
 
 export function StacResults({ items, selectedId, onSelect, onDownload }: StacResultsProps) {
   const empty = items.length === 0;
+  // #73: an unreadable asset lists, marked, with add-as-layer disabled — the
+  // scene is never hidden and the click never fails silently.
+  const reach = items.map((item) => layerReachability(item));
+  const unreadable = reach.filter((r) => !r.readable).length;
   return (
     <Panel
       title="Scenes"
@@ -280,39 +282,60 @@ export function StacResults({ items, selectedId, onSelect, onDownload }: StacRes
       {items.length === 0 ? (
         <p className="muted">Draw a box on the map to search Sentinel-2.</p>
       ) : (
-        <ul className="rows">
-          {items.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                className={`row stac${item.id === selectedId ? " selected" : ""}`}
-                data-testid="stac-result"
-                data-item-id={item.id}
-                data-cloud-cover={item.properties["eo:cloud_cover"] ?? ""}
-                onClick={() => onSelect(item.id)}
-              >
-                {item.assets?.thumbnail === undefined ? null : (
-                  // CDSE serves the thumbnail presigned; <img> needs no CORS.
-                  <img
-                    className="thumb"
-                    src={item.assets.thumbnail.href}
-                    alt=""
-                    loading="lazy"
-                    width={48}
-                    height={48}
-                  />
-                )}
-                <span className="row-title">{item.id}</span>
-                <span className="row-meta">
-                  {typeof item.properties["eo:cloud_cover"] === "number" ? (
-                    <span>{item.properties["eo:cloud_cover"].toFixed(1)}% cloud</span>
-                  ) : null}
-                  <span>{item.properties.datetime?.slice(0, 10) ?? "—"}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {unreadable === 0 ? null : (
+            <p className="muted reach-note" data-testid="stac-unreadable-note">
+              {unreadable} of {items.length} cannot become a layer in the browser — hover a marked
+              row for why. They still export.
+            </p>
+          )}
+          <ul className="rows">
+            {items.map((item, index) => {
+              const verdict = reach[index];
+              const readable = verdict?.readable === true;
+              const reason = verdict !== undefined && !verdict.readable ? verdict.reason : "";
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className={`row stac${item.id === selectedId ? " selected" : ""}${readable ? "" : " unreachable"}`}
+                    data-testid="stac-result"
+                    data-item-id={item.id}
+                    data-cloud-cover={item.properties["eo:cloud_cover"] ?? ""}
+                    data-readable={readable ? "true" : "false"}
+                    disabled={!readable}
+                    title={
+                      readable
+                        ? undefined
+                        : `Not readable in the browser: this item ${reason}. It stays listed (and exports); add-as-layer is disabled.`
+                    }
+                    onClick={() => onSelect(item.id)}
+                  >
+                    {item.assets?.thumbnail === undefined ? null : (
+                      // CDSE serves the thumbnail presigned; <img> needs no CORS.
+                      <img
+                        className="thumb"
+                        src={item.assets.thumbnail.href}
+                        alt=""
+                        loading="lazy"
+                        width={48}
+                        height={48}
+                      />
+                    )}
+                    <span className="row-title">{item.id}</span>
+                    {readable ? null : <span className="badge warn">not readable</span>}
+                    <span className="row-meta">
+                      {typeof item.properties["eo:cloud_cover"] === "number" ? (
+                        <span>{item.properties["eo:cloud_cover"].toFixed(1)}% cloud</span>
+                      ) : null}
+                      <span>{item.properties.datetime?.slice(0, 10) ?? "—"}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </Panel>
   );

@@ -63,21 +63,28 @@ test("a guest tool runs over the wire and answers on stdout", async ({ page }) =
   await page.goto("/");
   const log = await runScript(
     page,
-    // The generic tool() surface: bytes in /work, CLI flags, stdout out. A
-    // wrong wasm would fail the guest call; a wrong harvest would be empty.
+    // The generic tool() surface (#76): manifest params in, argv + /work files
+    // out. A wrong wasm would fail the guest call; a wrong harvest would be
+    // empty. `output` is injected by the adapter (the manifest declares one).
     `const bin = atob("${COG_BASE64}");\n` +
       "const bytes = new Uint8Array(bin.length);\n" +
       "for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);\n" +
       'const result = await ctx.run.tool("raster_summary_stats", {\n' +
-      '  args: ["--input=/work/in.tif"],\n' +
-      '  input: { "in.tif": bytes.buffer },\n' +
+      "  input: bytes.buffer,\n" +
       "});\n" +
       'ctx.log.info("stats:" + result.stdout.join(""));\n',
   );
 
-  await expect(log).toContainText('stats:{"report"', { timeout: 180_000 });
-  await expect(log).toContainText('\\"mean\\":2.5');
-  await expect(log).toContainText('\\"max\\":4.0');
+  // The guest prints one JSON object: { path, report } — the report is a JSON
+  // *string*, so it is parsed rather than substring-matched. The numbers are
+  // the test COG's (values 1..4: mean 2.5, max 4.0, 4 cells).
+  await expect(log).toContainText('stats:{"path":', { timeout: 180_000 });
+  const line = await log.evaluate((element) => element.textContent ?? "");
+  const match = line.match(/stats:(\{.*\})/);
+  expect(match, `no stats: line in ${line}`).not.toBeNull();
+  const stdout = JSON.parse(match![1]!) as { path: string; report: string };
+  expect(stdout.path).toBe("/work/raster_summary_stats.csv");
+  expect(JSON.parse(stdout.report)).toMatchObject({ count: 4, mean: 2.5, max: 4.0 });
   await expect(page.getByTestId("run-error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

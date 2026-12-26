@@ -9,6 +9,8 @@ name: deploy
 on:
   push:
     branches: [main]
+  # #84: every pull request gets its own preview deployment (job `preview`).
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -19,7 +21,75 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # #84: a preview deployment per pull request, under its own hostname.
+  # `wrangler preview` publishes a per-branch preview deployment of the real
+  # Worker (`cloud-wasm-gis`), so a reviewer clicks the artifact instead of
+  # trusting a diff — with the same assets, bindings and rate limiter as
+  # production, and no custom domain or route (wrangler.assets.toml). The
+  # comment on the PR is the pointer; the deployment is torn down with the PR.
+  preview:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Deploy the preview
+        id: publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          # A PR from a fork does not receive the deploy secrets; say so
+          # instead of failing a contributor's build.
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::warning::no CLOUDFLARE_API_TOKEN; skipping the preview deployment."
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # `wrangler preview` prints the preview hostname; capture it for the
+          # PR comment. It is open beta, so a failure here is reported with
+          # the wrangler message rather than a guessed one.
+          npx wrangler preview \
+            --worker-name cloud-wasm-gis \
+            --name "pr-${{ github.event.pull_request.number }}" \
+            --message "PR #${{ github.event.pull_request.number }} @ ${{ github.event.pull_request.head.sha }}" \
+            | tee deploy.log
+          # wrangler prints the stable per-PR URL first (`Preview URL:`) and
+          # the immutable per-commit one second (`Unique Deployment URL:`).
+          # The sticky comment points at the stable one: it survives pushes.
+          url="$(grep -oE 'https://[A-Za-z0-9.-]+workers\.dev' deploy.log | head -1)"
+          if [ -z "$url" ]; then
+            # wrangler prints a `No active Preview URLs` block when the parent
+            # Worker's Preview URLs setting is off remotely: enable it once in
+            # Workers → cloud-wasm-gis → Settings → Subdomains → Preview URLs,
+            # then re-run the check.
+            echo "::error::wrangler did not report a preview hostname — see deploy.log above."
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Point the pull request at the preview
+        if: steps.publish.outputs.skipped != 'true'
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: preview
+          message: |
+            **Preview:** ${{ steps.publish.outputs.url }}
+            Built from ${{ github.event.pull_request.head.sha }} — this is the artifact `deploy` would publish.
+
   deploy:
+    # #84: the public origin is written only by a push to main. Without this
+    # guard, adding `pull_request:` above would have run the production deploy
+    # on every PR — a preview (job `preview`) is a separate Worker on purpose.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -33,13 +103,57 @@ jobs:
         run: npm audit --audit-level=high --omit=dev
       # Format + lint + types; `vp check` is the single gate (ADR-0008).
       - run: npm run check
+      # #84's pre-deploy gate: the docs reference and the declarations must
+      # agree, and the generated examples must be current with src/gallery.ts.
+      - name: Docs drift (ctx-api.md ↔ ctx.d.ts)
+        run: npm run check:docs
+      - name: Regenerate examples and fail on a dirty tree
+        run: |
+          npm run examples
+          git diff --exit-code -- public/examples \
+            || { echo "::error::public/examples is stale — run npm run examples and commit"; exit 1; }
       - run: npm test
       - run: npm run build
       - name: Install the browser Playwright drives
         run: ./node_modules/.bin/vp exec playwright install --with-deps chromium
-      - name: Smoke test the built site
+      # #84: the full Playwright matrix (smoke + journeys + csp + headers),
+      # not just the smoke spec. csp.spec.ts is the browser proof that the
+      # policy server/security.ts attaches actually lets the page run; the
+      # header strings themselves are pinned in tests/static-worker.test.ts.
+      - name: Full Playwright matrix
         run: |
           npm run test:e2e -- --reporter=list
+      # #70: the §2 budget, against the committed baseline, on the same
+      # `vp preview` artifact the matrix ran against. The Playwright webServer
+      # is gone by now, so start the server for the measurement (and stop it).
+      # #84 names the budget as part of the pre-deploy gate; a >20 % regression
+      # fails the deploy, same as ci.yml.
+      - name: Budget (§2, click → layer)
+        env:
+          APP_URL: http://localhost:4173/
+        run: |
+          set -euo pipefail
+          npm run preview -- --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:4173/ -o /dev/null; then break; fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "::error::the preview server did not come up." >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          # No baseline file yet? The script says so and passes (budget/README.md).
+          node scripts/measure-budget.mjs --json --baseline budget/baseline.json \
+            | tee budget-measurement.json
+      - name: Upload the measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: budget-measurement
+          path: budget-measurement.json
+          retention-days: 30
       # The page and the API now share one origin, so discovery uses an empty
       # backendUrl and resolves `/api/health` relative to the page.
       - name: Write the same-origin backend config

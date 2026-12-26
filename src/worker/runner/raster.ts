@@ -31,6 +31,7 @@ function describeCrs(crs: unknown): string {
     return "unknown";
   }
 }
+import type { BudgetLedger } from "./budget.ts";
 import { ensureLib } from "./kernel.ts";
 import { bboxToCrsEnvelope, loadCrs } from "./proj.ts";
 import { HttpRangeSource } from "./range-source.ts";
@@ -47,6 +48,12 @@ export interface RasterRuntime {
   /** Registers work to run when the script ends, cancelled or not (§9, §10
    *  rule 5). The runner uses it to dispose raster handles a script leaked. */
   onCleanup?: (release: () => void) => void;
+  /** A script read an item's bytes (#76 provenance: the tool item's parents). */
+  onItemRead?: (itemId: string) => void;
+  /** The run's total-memory ledger (#70). When present, every retained
+   *  allocation registers here as well as in its own local cap — so ten
+   *  handles that are each fine can still exceed the budget together. */
+  budget?: BudgetLedger | undefined;
 }
 
 export interface WindowQuery {
@@ -62,6 +69,8 @@ interface HandleRecord {
   reader: GeoTiffReader;
   /** Bytes this handle counts against the memory budget (§9). */
   cost: number;
+  /** Releases the handle's share of the run ledger (#70). */
+  release?: (() => void) | undefined;
   disposed: boolean;
 }
 
@@ -423,12 +432,14 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
     record.disposed = true;
     live.delete(record);
     liveBytes -= record.cost;
+    record.release?.();
     record.reader.free();
   };
 
   rt.onCleanup?.(() => {
     for (const record of [...live]) {
       record.disposed = true;
+      record.release?.();
       record.reader.free();
     }
     live.clear();
@@ -471,9 +482,149 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
     }
     rt.checkCancel();
     try {
-      return reader.read_band_f64(band); // a copy out of wasm memory
+      const values = reader.read_band_f64(band); // a copy out of wasm memory
+      // #75: band reads are normalized — every pixel equal to the file's
+      // nodata becomes NaN, so a script never branches on a sentinel it has
+      // to look up first. The handle still reports the original nodata.
+      const { nodata } = reader;
+      if (nodata !== undefined) {
+        for (let i = 0; i < values.length; i++) {
+          if (values[i] === nodata) values[i] = Number.NaN;
+        }
+      }
+      return values;
     } catch (e) {
       throw toCtxError(e, "DECODE");
+    }
+  };
+
+  const encodeCog = async (q: {
+    values: Float64Array;
+    width: number;
+    height: number;
+    bands?: number;
+    epsg: number;
+    transform: Float64Array;
+    nodata?: number;
+    compression?: "deflate" | "lzw" | "none";
+    dtype?: "f64" | "u8" | "u16";
+  }): Promise<ArrayBuffer> => {
+    rt.checkCancel();
+    const width = cogSize(q.width, "width");
+    const height = cogSize(q.height, "height");
+    const bands = q.bands === undefined ? 1 : cogSize(q.bands, "bands");
+    const samples = width * height * bands;
+    if (!q.values || q.values.length !== samples) {
+      throw invalidInput(
+        `writeCOG: ${q.values?.length ?? 0} values do not fill ${width}x${height} x ${bands} band(s) = ${samples}`,
+        "values are row-major pixels, band-interleaved when bands > 1",
+      );
+    }
+    if (!Number.isInteger(q.epsg) || q.epsg < 1 || q.epsg > 65535) {
+      throw invalidInput(
+        `writeCOG: epsg must be an integer 1..65535 (got ${String(q.epsg)})`,
+        "a window whose CRS has no EPSG code cannot be encoded; reproject it first",
+      );
+    }
+    // RasterWindow.transform is already [x0, pxW, rowRot, y0, colRot, pxH],
+    // the order CogBuilder.set_geo_transform wants, so it passes through.
+    const transform = q.transform;
+    if (!transform || transform.length !== 6) {
+      throw invalidInput(
+        "writeCOG: transform must be the 6-value geotransform [x0, pxW, rowRot, y0, colRot, pxH]",
+        "window.transform is already in that order — pass it straight through",
+      );
+    }
+    if (transform[1] === 0 || transform[5] === 0) {
+      throw invalidInput("writeCOG: transform has a zero pixel size");
+    }
+    // A COG's georeferencing is ModelPixelScale + ModelTiepoint, which cannot
+    // express rotation: the writer would silently drop transform[2]/[4].
+    if ((transform[2] ?? 0) !== 0 || (transform[4] ?? 0) !== 0) {
+      throw invalidInput(
+        "writeCOG: a rotated geotransform cannot be encoded (ModelPixelScale has no rotation term)",
+        "resample the window to a north-up grid first",
+      );
+    }
+    const compression = q.compression ?? "deflate";
+    if (compression !== "deflate" && compression !== "lzw" && compression !== "none") {
+      throw invalidInput(
+        `writeCOG: unsupported compression "${String(compression)}"`,
+        'supported: "deflate", "lzw", "none"',
+      );
+    }
+    if (q.nodata !== undefined && !Number.isFinite(q.nodata)) {
+      throw invalidInput(`writeCOG: nodata must be a finite number (got ${String(q.nodata)})`);
+    }
+    // deck.gl's COGLayer (the GPU half of ctx.map.addLayer) infers a render
+    // pipeline from the sample format and only handles unsigned integers
+    // (geotiff/render-pipeline.js "non-unsigned integers not yet supported"),
+    // so a drawable COG must hold u8/u16 samples. f64 stays the default: it is
+    // the lossless export/round-trip encoding of a Float64Array window.
+    const dtype = q.dtype ?? "f64";
+    if (dtype !== "f64" && dtype !== "u8" && dtype !== "u16") {
+      throw invalidInput(
+        `writeCOG: unsupported dtype "${String(dtype)}"`,
+        'supported: "f64" (lossless, for export), "u8"/"u16" (whole numbers, drawable)',
+      );
+    }
+    const integerMax = dtype === "u8" ? 255 : dtype === "u16" ? 65535 : 0;
+    if (dtype !== "f64") {
+      for (let i = 0; i < q.values.length; i++) {
+        const v = q.values[i];
+        if (!Number.isInteger(v) || v < 0 || v > integerMax) {
+          throw invalidInput(
+            `writeCOG: dtype "${dtype}" stores whole numbers 0..${integerMax}; value ${String(v)} at index ${i} is outside that range`,
+            `quantize the window first (Math.round) or keep the raw values with dtype "f64"`,
+          );
+        }
+      }
+      if (
+        q.nodata !== undefined &&
+        (!Number.isInteger(q.nodata) || q.nodata < 0 || q.nodata > integerMax)
+      ) {
+        throw invalidInput(
+          `writeCOG: dtype "${dtype}" cannot store nodata ${String(q.nodata)} (whole numbers 0..${integerMax})`,
+        );
+      }
+    }
+    if (samples * 8 > rt.memoryBudget) {
+      throw quotaError(
+        `writeCOG: ${width}x${height} x ${bands} band(s) is ${((samples * 8) / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
+      );
+    }
+
+    const lib = await ensureLib(rt);
+    rt.checkCancel();
+    const builder = new lib.CogBuilder(width, height, bands);
+    try {
+      builder.set_epsg(q.epsg);
+      builder.set_geo_transform(Float64Array.from(transform));
+      if (q.nodata !== undefined) builder.set_nodata(q.nodata);
+      builder.set_compression(compression);
+      rt.checkCancel();
+      const encoded =
+        dtype === "u8"
+          ? builder.write_u8(Uint8Array.from(q.values))
+          : dtype === "u16"
+            ? builder.write_u16(Uint16Array.from(q.values))
+            : builder.write_f64(Float64Array.from(q.values));
+      if (encoded.byteLength > rt.memoryBudget) {
+        throw quotaError(
+          `writeCOG: the encoded COG is ${(encoded.byteLength / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
+        );
+      }
+      rt.log.debug(
+        `encoded ${width}x${height} x ${bands} band(s) as a ${compression} ${dtype} COG`,
+        {
+          bytes: encoded.byteLength,
+        },
+      );
+      // A standalone ArrayBuffer (not a view into the wasm heap) is what the
+      // script can keep, post to ctx.map.addLayer, or export.
+      return encoded.slice().buffer;
+    } finally {
+      builder.free();
     }
   };
 
@@ -488,15 +639,12 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         );
       }
       const extra = opts as { window?: unknown; level?: unknown };
-      if (extra.window !== undefined || extra.level !== undefined) {
-        // The whole-file fetch is the only path this slice implements; the
-        // bbox/overview variant needs CogStream, which ctx.raster.window
-        // already covers for reading.
-        throw new CtxError("load({ window, level }) is not implemented yet", {
-          code: "UNSUPPORTED",
-          hint: "use ctx.raster.window(item, { bbox }) to read only what covers the AOI",
-        });
-      }
+      // #75: window/level are implemented — the whole file is fetched (the
+      // same cost as a plain load, so the budget check below is honest), the
+      // requested window is decoded, and it is re-encoded as a f64 COG the
+      // script can hand straight to ctx.map.addLayer. Range-read economics
+      // stay in ctx.raster.window; this path exists so addLayer can take a
+      // subset without a second full-size layer in between.
       const href = resolveAssetHref(item, assetKey);
       const readFrom = assetUrl(href, rt.backendUrl);
       rt.log.info(`loading ${assetKey} of ${item.id}`, {
@@ -518,6 +666,37 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         );
       }
       rt.checkCancel();
+      if (extra.window !== undefined || extra.level !== undefined) {
+        if (extra.window !== undefined) validateBBox(extra.window as BBox);
+        const win = await windowFromBytes(
+          data,
+          {
+            bbox: extra.window as BBox | undefined,
+            level: extra.level as number | undefined,
+          },
+          rt,
+        );
+        if (win.epsg === undefined) {
+          throw invalidInput(
+            `load({ window }): ${assetKey} of ${item.id} has no EPSG code, so the window cannot be georeferenced`,
+            "read it with ctx.raster.window() instead — the values do not need a CRS",
+          );
+        }
+        const cog = await encodeCog({
+          values: win.values,
+          width: win.width,
+          height: win.height,
+          epsg: win.epsg,
+          transform: win.transform,
+          nodata: win.nodata,
+        });
+        rt.onItemRead?.(item.id); // provenance: the whole file was read
+        rt.log.info(
+          `windowed load: ${win.width}x${win.height} of ${assetKey} of ${item.id} as a ${cog.byteLength} byte COG`,
+        );
+        return { data: cog, item, bytes: cog.byteLength };
+      }
+      rt.onItemRead?.(item.id);
       return { data, item, bytes: data.byteLength };
     },
 
@@ -556,7 +735,9 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         throw toCtxError(e, "DECODE");
       }
       rt.log.info(`reading ${assetKey} of ${item.id}`, { href });
-      return windowFromTiff(tiff, q, rt);
+      const window = await windowFromTiff(tiff, q, rt);
+      rt.onItemRead?.(item.id);
+      return window;
     },
 
     async open(source) {
@@ -600,7 +781,10 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
         transform: Float64Array.from(reader.geo_transform()),
         dispose: () => release(handle),
       };
-      const record: HandleRecord = { reader, cost, disposed: false };
+      // #70: the run ledger counts this handle too. Reserved after the local
+      // cap passed, and its release rides on dispose/run end.
+      const releaseBudget = rt.budget?.reserve(`raster handle ${width}x${height}`, cost);
+      const record: HandleRecord = { reader, cost, release: releaseBudget, disposed: false };
       handles.set(handle, record);
       live.add(record);
       liveBytes += cost;
@@ -635,126 +819,11 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
       return { min, max, mean: sum / valid, valid };
     },
 
-    async writeCOG(q) {
-      rt.checkCancel();
-      const width = cogSize(q.width, "width");
-      const height = cogSize(q.height, "height");
-      const bands = q.bands === undefined ? 1 : cogSize(q.bands, "bands");
-      const samples = width * height * bands;
-      if (!q.values || q.values.length !== samples) {
-        throw invalidInput(
-          `writeCOG: ${q.values?.length ?? 0} values do not fill ${width}x${height} x ${bands} band(s) = ${samples}`,
-          "values are row-major pixels, band-interleaved when bands > 1",
-        );
-      }
-      if (!Number.isInteger(q.epsg) || q.epsg < 1 || q.epsg > 65535) {
-        throw invalidInput(
-          `writeCOG: epsg must be an integer 1..65535 (got ${String(q.epsg)})`,
-          "a window whose CRS has no EPSG code cannot be encoded; reproject it first",
-        );
-      }
-      // RasterWindow.transform is already [x0, pxW, rowRot, y0, colRot, pxH],
-      // the order CogBuilder.set_geo_transform wants, so it passes through.
-      const transform = q.transform;
-      if (!transform || transform.length !== 6) {
-        throw invalidInput(
-          "writeCOG: transform must be the 6-value geotransform [x0, pxW, rowRot, y0, colRot, pxH]",
-          "window.transform is already in that order — pass it straight through",
-        );
-      }
-      if (transform[1] === 0 || transform[5] === 0) {
-        throw invalidInput("writeCOG: transform has a zero pixel size");
-      }
-      // A COG's georeferencing is ModelPixelScale + ModelTiepoint, which cannot
-      // express rotation: the writer would silently drop transform[2]/[4].
-      if ((transform[2] ?? 0) !== 0 || (transform[4] ?? 0) !== 0) {
-        throw invalidInput(
-          "writeCOG: a rotated geotransform cannot be encoded (ModelPixelScale has no rotation term)",
-          "resample the window to a north-up grid first",
-        );
-      }
-      const compression = q.compression ?? "deflate";
-      if (compression !== "deflate" && compression !== "lzw" && compression !== "none") {
-        throw invalidInput(
-          `writeCOG: unsupported compression "${String(compression)}"`,
-          'supported: "deflate", "lzw", "none"',
-        );
-      }
-      if (q.nodata !== undefined && !Number.isFinite(q.nodata)) {
-        throw invalidInput(`writeCOG: nodata must be a finite number (got ${String(q.nodata)})`);
-      }
-      // deck.gl's COGLayer (the GPU half of ctx.map.addLayer) infers a render
-      // pipeline from the sample format and only handles unsigned integers
-      // (geotiff/render-pipeline.js "non-unsigned integers not yet supported"),
-      // so a drawable COG must hold u8/u16 samples. f64 stays the default: it is
-      // the lossless export/round-trip encoding of a Float64Array window.
-      const dtype = q.dtype ?? "f64";
-      if (dtype !== "f64" && dtype !== "u8" && dtype !== "u16") {
-        throw invalidInput(
-          `writeCOG: unsupported dtype "${String(dtype)}"`,
-          'supported: "f64" (lossless, for export), "u8"/"u16" (whole numbers, drawable)',
-        );
-      }
-      const integerMax = dtype === "u8" ? 255 : dtype === "u16" ? 65535 : 0;
-      if (dtype !== "f64") {
-        for (let i = 0; i < q.values.length; i++) {
-          const v = q.values[i];
-          if (!Number.isInteger(v) || v < 0 || v > integerMax) {
-            throw invalidInput(
-              `writeCOG: dtype "${dtype}" stores whole numbers 0..${integerMax}; value ${String(v)} at index ${i} is outside that range`,
-              `quantize the window first (Math.round) or keep the raw values with dtype "f64"`,
-            );
-          }
-        }
-        if (
-          q.nodata !== undefined &&
-          (!Number.isInteger(q.nodata) || q.nodata < 0 || q.nodata > integerMax)
-        ) {
-          throw invalidInput(
-            `writeCOG: dtype "${dtype}" cannot store nodata ${String(q.nodata)} (whole numbers 0..${integerMax})`,
-          );
-        }
-      }
-      if (samples * 8 > rt.memoryBudget) {
-        throw quotaError(
-          `writeCOG: ${width}x${height} x ${bands} band(s) is ${((samples * 8) / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
-        );
-      }
-
-      const lib = await ensureLib(rt);
-      rt.checkCancel();
-      const builder = new lib.CogBuilder(width, height, bands);
-      try {
-        builder.set_epsg(q.epsg);
-        builder.set_geo_transform(Float64Array.from(transform));
-        if (q.nodata !== undefined) builder.set_nodata(q.nodata);
-        builder.set_compression(compression);
-        rt.checkCancel();
-        const encoded =
-          dtype === "u8"
-            ? builder.write_u8(Uint8Array.from(q.values))
-            : dtype === "u16"
-              ? builder.write_u16(Uint16Array.from(q.values))
-              : builder.write_f64(Float64Array.from(q.values));
-        if (encoded.byteLength > rt.memoryBudget) {
-          throw quotaError(
-            `writeCOG: the encoded COG is ${(encoded.byteLength / 2 ** 20).toFixed(0)} MiB, over the ${(rt.memoryBudget / 2 ** 20).toFixed(0)} MiB memory budget`,
-          );
-        }
-        rt.log.debug(
-          `encoded ${width}x${height} x ${bands} band(s) as a ${compression} ${dtype} COG`,
-          {
-            bytes: encoded.byteLength,
-          },
-        );
-        // A standalone ArrayBuffer (not a view into the wasm heap) is what the
-        // script can keep, post to ctx.map.addLayer, or export.
-        return encoded.slice().buffer;
-      } finally {
-        builder.free();
-      }
-    },
+    writeCOG: (q) => encodeCog(q),
   };
+
+  /** The body of writeCOG, shared with the windowed load path (#75): a
+   *  window re-encoded as a f64 COG is exactly a writeCOG of itself. */
 }
 
 /** writeCOG dimensions: integers above zero, rejected here rather than handed

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
@@ -94,10 +94,17 @@ function thinBackend(): Plugin {
   };
 }
 
+// The app's semver (ADR-0020), injected at build time so the About line cannot
+// disagree with package.json. `__APP_VERSION__` is typed in src/env.d.ts.
+const APP_VERSION = (
+  JSON.parse(readFileSync(resolve("package.json"), "utf8")) as { version: string }
+).version;
+
 // https://vite.dev/config/
 export default defineConfig({
   // The site is served from its own origin, https://gis.zhu12345.us.ci/ (ADR-0018).
   base: "/",
+  define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   build: {
     // Top-level await and wasm-bindgen modules; every browser this prototype targets supports it.
     target: "esnext",

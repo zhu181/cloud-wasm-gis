@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { CodeEditor } from "./editor/CodeEditor.tsx";
+import { CodeEditor, type CodeEditorApi } from "./editor/CodeEditor.tsx";
+import { CataloguePanel } from "./editor/CataloguePanel.tsx";
 import {
   DEFAULT_SEARCH,
   OPENEO_SCRIPT,
@@ -9,7 +10,11 @@ import {
   searchScript,
   type SearchParams,
 } from "./editor/sample.ts";
+
 import { forgetJob, isStoredJob, loadJobs, rememberJob, type StoredJob } from "./jobs.ts";
+import { createJobPoller, isSettled, type JobStatus } from "./jobsPolling.ts";
+import type { PluginIdentity } from "./plugins.ts";
+import { GALLERY, type GalleryExample } from "./gallery.ts";
 import { LayerPanel, StacResults } from "./map/LayerPanel.tsx";
 import { MapView } from "./map/MapView.tsx";
 import { BASEMAPS, DEFAULT_BASEMAP, basemapById, type BasemapId } from "./map/basemaps.ts";
@@ -24,6 +29,7 @@ import {
 import { saveArtifact } from "./map/download.ts";
 import { LoginPanel } from "./shell/LoginPanel.tsx";
 import { JobPanel } from "./shell/JobPanel.tsx";
+import { GalleryPanel } from "./shell/GalleryPanel.tsx";
 import { PluginPanel } from "./shell/PluginPanel.tsx";
 import { Explorer } from "./shell/Explorer.tsx";
 import { Splitter } from "./shell/Splitter.tsx";
@@ -38,6 +44,11 @@ import { useElapsed } from "./shell/useElapsed.ts";
 import { PLUGIN_BUDGET_MS } from "./worker/client.ts";
 import { clampEditorHeight, clampLeftWidth } from "./shell/resize.ts";
 import { discoverBackend, type BackendConfig } from "./backend-config.ts";
+import { createProjectSaver, restoreProject, type ProjectSource } from "./project/restore.ts";
+import { projectUsage } from "./project/store.ts";
+import { describeProject, readProjectFile, writeProjectFile } from "./project/file.ts";
+import { buildSnapshot, projectFileName, type StoredRun } from "./project/schema.ts";
+import { saveProject } from "./project/store.ts";
 import { createWorkerClient } from "./worker/client.ts";
 import type { WorkerClient } from "./worker/client.ts";
 import type { FromWorker, StacItem } from "./worker/protocol.ts";
@@ -119,6 +130,71 @@ const references = [
   },
 ];
 
+/**
+ * The project panel (#78): export/import as `.cwgp`, plus the two lines the
+ * project model may owe the user — a boot/import notice and the quota warning.
+ * It lives in the left column, not the map toolbar: the toolbar's height is
+ * the map's height (responsive.spec.ts), and this is a panel's concern.
+ */
+function ProjectPanel(props: {
+  notice: string | null;
+  quotaWarn: boolean;
+  /** #84: a newer-build file is open; autosave is off until Export. */
+  readOnly: boolean;
+  onExport: () => void;
+  onImport: (file: File) => void;
+}) {
+  return (
+    <section className="panel" data-testid="project-panel">
+      <p className="panel-title">Project</p>
+      <div className="row-actions">
+        <button
+          type="button"
+          className="quiet"
+          data-testid="export-project"
+          aria-label="Export project"
+          title="Save the project as a .cwgp file"
+          onClick={props.onExport}
+        >
+          Export
+        </button>
+        <label className="quiet import-label">
+          <input
+            type="file"
+            data-testid="import-project"
+            aria-label="Import project"
+            accept=".cwgp,application/zip"
+            style={{ display: "none" }}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = ""; // re-selecting the same file must re-fire
+              if (file !== undefined) props.onImport(file);
+            }}
+          />
+          Import
+        </label>
+      </div>
+      {props.notice !== null ? (
+        <p className="muted" data-testid="project-notice">
+          {props.notice}
+        </p>
+      ) : null}
+      {props.readOnly ? (
+        <p className="muted" data-testid="project-readonly">
+          Read-only: this project was saved by a newer build. Autosave is off — Export to make a
+          writable copy this build understands.
+        </p>
+      ) : null}
+      {props.quotaWarn ? (
+        <p className="muted" data-testid="quota-warning">
+          Project storage is over 160 MB. Layers you cannot re-derive would be evicted first —
+          export the project or remove layers you no longer need.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export default function App() {
   const [backend, setBackend] = useState<BackendConfig | null>(null);
   // Mirrored in a ref: discovery and the worker effect can settle in either
@@ -153,12 +229,39 @@ export default function App() {
   // How the previous run settled, for the Run bar's sentence. The duration
   // arrives in the worker's own message; the counts are read live at render.
   const [lastRun, setLastRun] = useState<RunResult | null>(null);
-  const [plugins, setPlugins] = useState<string[]>([]);
+  const [plugins, setPlugins] = useState<PluginIdentity[]>([]);
   const [hasToken, setHasToken] = useState(false);
   // Job ids submitted from this browser (ADR-0015): memory of the id, nothing else.
   const [jobs, setJobs] = useState<StoredJob[]>(loadJobs);
+  // #80: the panel polls CDSE for status within its limits. `expired` stops the
+  // poller and asks for a re-paste; credits come along when CDSE reports them.
+  const [tokenState, setTokenState] = useState<"present" | "absent" | "expired">("absent");
+  const [credits, setCredits] = useState<number | null>(null);
+  // Status by job id, this session only (ADR-0015 keeps the stored entry
+  // id-only; the server owns status, so a reload simply asks again).
+  const [jobStatuses, setJobStatuses] = useState<ReadonlyMap<string, JobStatus>>(() => new Map());
+  // The poller reads statuses through a ref: a status update must not restart
+  // the timer (that would reset the backoff on every single poll).
+  const jobStatusesRef = useRef<ReadonlyMap<string, JobStatus>>(jobStatuses);
+  jobStatusesRef.current = jobStatuses;
+  // Run history (#79): newest first; persisted in the project snapshot.
+  const [runHistory, setRunHistory] = useState<StoredRun[]>([]);
+  // Boot restore (#78): applied once, after the legacy migration; `false`
+  // until it settles so the autosaver never writes a half-booted page.
+  const [restored, setRestored] = useState(false);
+  // The restore notice (one line in the rail) and the quota warning (#78).
+  const [projectNotice, setProjectNotice] = useState<string | null>(null);
+  // #84: a project file from a newer build is open read-only. The autosaver
+  // reads this through a ref (it is built once) and writes nothing while it
+  // is set — autosaving would drop the fields that build wrote.
+  const [projectReadOnly, setProjectReadOnly] = useState(false);
+  const projectReadOnlyRef = useRef(false);
+  const [quotaWarn, setQuotaWarn] = useState(false);
   // What the Explorer last asked for; a drawn box re-runs this, not the default.
   const [search, setSearch] = useState<SearchParams>(DEFAULT_SEARCH);
+  // The last search's `next` cursor (#74): set when the catalogue had more
+  // pages, so the Explorer's "Next page" continues the same query.
+  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [basemap, setBasemap] = useState<BasemapId>(readBasemap);
   const [workerFacts, setWorkerFacts] = useState<WorkerStatusFacts>({
     phase: "booting",
@@ -191,10 +294,51 @@ export default function App() {
   const runIdRef = useRef<string | null>(null);
   // The page's artifact store (ADR-0019): one per page, like the worker.
   const artifactsRef = useRef(new ArtifactRegistry());
+  // Mirrors of state the autosaver's build() must read synchronously — the
+  // debounce callback only ever sees the render it was created in.
+  const codeRef = useRef(code);
+  codeRef.current = code;
+  const editorApiRef = useRef<CodeEditorApi | null>(null);
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const runsRef = useRef(runHistory);
+  runsRef.current = runHistory;
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
+  const basemapRef = useRef(basemap);
+  basemapRef.current = basemap;
+  const backendNameRef = useRef<string | null>(null);
+  const currentInitiatorRef = useRef<RunInitiator | null>(null);
+  const saverRef = useRef<ReturnType<typeof createProjectSaver> | null>(null);
   const elapsedMs = useElapsed(running, workerFacts.startedAt);
 
   function sinceRunStart(): number {
     return startedAtRef.current === null ? 0 : Date.now() - startedAtRef.current;
+  }
+
+  /**
+   * Append a finished run to the project's history (#79) and let the autosave
+   * effect carry it to IndexedDB. `logs` are the rail's tail; the snapshot
+   * caps both count and bytes, so callers can pass everything they have.
+   */
+  function recordFinishedRun(
+    runId: string,
+    status: StoredRun["status"],
+    durationMs: number,
+    error?: string,
+  ): void {
+    const startedAt = startedAtRef.current;
+    const run: StoredRun = {
+      runId,
+      startedAt: new Date(startedAt ?? Date.now()).toISOString(),
+      durationMs,
+      status,
+      logs: logs.slice(-40),
+      layerIds: layers.filter((layer) => layer.runId === runId).map((layer) => layer.id),
+      initiator: currentInitiatorRef.current ?? { kind: "button" },
+      ...(error !== undefined ? { error } : {}),
+    };
+    setRunHistory((prev) => [run, ...prev]);
   }
 
   function resolveAgentRun(settle: {
@@ -265,11 +409,16 @@ export default function App() {
   useEffect(() => {
     const client = createWorkerClient({
       onMessage: (msg: FromWorker) => handleMessage(msg),
-      onWorkerError: (error) => {
-        setRunning(false);
-        setRunError(error.message);
-        setLastRun({ status: "error", ms: sinceRunStart() });
-        startedAtRef.current = null;
+      onWorkerError: (error, info) => {
+        // A worker replaced after an OOM already reported the run's failure in
+        // `error`; an idle death has no run to blame. Only a crash mid-run
+        // with no terminal message (yet) lands here as a run failure (#71).
+        if (info.runActive) {
+          setRunning(false);
+          setRunError(error.message);
+          setLastRun({ status: "error", ms: sinceRunStart() });
+          startedAtRef.current = null;
+        }
         setWorkerFacts((prev) => ({ ...prev, phase: "died", runId: null, startedAt: null }));
       },
     });
@@ -286,6 +435,158 @@ export default function App() {
     // handleMessage is stable for the worker's lifetime (all state is functional).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Boot persistence (#78): migrate the legacy draft once, then load the
+  // stored project and hand its state to the page's own setters. Layers whose
+  // bytes survived are rebuilt live; the rest land in the panel with their
+  // verdict, which the LayerPanel row renders as-is (#79).
+  useEffect(() => {
+    let alive = true;
+    void restoreProject(basemapRef.current).then((state) => {
+      if (!alive) return;
+      if (state !== null) {
+        setCode(state.script);
+        setBbox(state.aoi);
+        bboxRef.current = state.aoi;
+        if (BASEMAPS.some((candidate) => candidate.id === state.basemap)) {
+          setBasemap(state.basemap as BasemapId);
+        }
+        setRunHistory(state.runs);
+        const rebuilt: MapLayer[] = [];
+        for (const { layer, bytes } of state.layers) {
+          if (bytes !== undefined && layer.kind === "png") {
+            rebuilt.push({
+              kind: "png",
+              requestId: `restored-${layer.id}`,
+              id: layer.id,
+              name: layer.name,
+              provenance: layer.provenance,
+              url: URL.createObjectURL(new Blob([bytes], { type: "image/png" })),
+              bbox: layer.bbox ?? [0, 0, 1, 1],
+              bytes,
+              item: layer.item,
+              opacity: layer.opacity,
+              visible: layer.visible,
+              runId: layer.runId,
+            });
+          } else if (bytes !== undefined && layer.kind === "cog") {
+            rebuilt.push({
+              kind: "cog",
+              requestId: `restored-${layer.id}`,
+              id: layer.id,
+              name: layer.name,
+              provenance: layer.provenance,
+              bytes,
+              item: layer.item,
+              opacity: layer.opacity,
+              visible: layer.visible,
+              runId: layer.runId,
+            });
+          } else {
+            // A descriptor-only layer (#79): its bytes are gone. It stays in
+            // the panel as a row the user can see and remove; the map cannot
+            // draw it, and pretending otherwise would be the lie #79 bans.
+          }
+        }
+        // Descriptor rows need to exist in `layers` for the panel, but the
+        // map only takes live layers — so they are filtered at the boundary.
+        setLayers(rebuilt);
+        const derived = state.layers.length - rebuilt.length;
+        setProjectNotice(
+          derived === 0
+            ? `restored project: ${rebuilt.length} layer${rebuilt.length === 1 ? "" : "s"}`
+            : `restored project: ${rebuilt.length} live, ${derived} to re-derive or gone`,
+        );
+      }
+      setRestored(true);
+    });
+    return () => {
+      alive = false;
+    };
+    // Runs once; the basemap read is the boot value by definition.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The one autosaver (#78): built once, reads live state through refs, and
+  // writes only after boot restore settled — the first save would otherwise
+  // clobber the stored project with the boot-time sample.
+  useEffect(() => {
+    if (!restored || saverRef.current !== null) return;
+    const source: ProjectSource = {
+      script: () => codeRef.current,
+      sample: () => codeRef.current === SAMPLE_SCRIPT,
+      readOnly: () => projectReadOnlyRef.current,
+      aoi: () => bboxRef.current,
+      basemap: () => basemapRef.current,
+      layers: () =>
+        layersRef.current.map((layer) => ({
+          layer: {
+            id: layer.id,
+            name: layer.name,
+            kind: layer.kind,
+            provenance: layer.provenance,
+            opacity: layer.opacity,
+            visible: layer.visible,
+            runId: layer.runId,
+            ...(layer.item !== undefined ? { item: layer.item } : {}),
+            ...(layer.kind === "png" ? { bbox: layer.bbox } : {}),
+          },
+          bytes: layer.bytes,
+        })),
+      runs: () => runsRef.current,
+      jobs: () =>
+        jobsRef.current.map((job) => ({
+          id: job.id,
+          title: job.title,
+          submittedAt: job.submittedAt,
+        })),
+      backend: () => backendNameRef.current,
+      tools: () => [],
+    };
+    const saver = createProjectSaver(source, () => {
+      void projectUsage().then((usage) => setQuotaWarn(usage?.warn ?? false));
+    });
+    saverRef.current = saver;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void saver.flush();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      saver.dispose();
+      saverRef.current = null;
+    };
+  }, [restored]);
+
+  // Every edit schedules a write two seconds out (#78). The effects below
+  // cover the four things a project remembers: text, AOI, basemap, layers.
+  useEffect(() => {
+    if (restored) saverRef.current?.schedule();
+  }, [restored, code, bbox, layers, runHistory, basemap]);
+
+  // #80: the Jobs panel polls CDSE for job status, within the platform's
+  // limits (src/jobsPolling.ts owns the 12 req/min floor, the single-in-flight
+  // rule and the backoff). The poller lives on the main thread so a poll can
+  // never queue behind a script run, and stops the moment the token is gone,
+  // dead (401 → re-paste prompt) or there is nothing unfinished to watch.
+  useEffect(() => {
+    if (!hasToken || jobs.length === 0) return;
+    const poller = createJobPoller({
+      getToken: () => tokenRef.current,
+      getJobIds: () =>
+        jobs
+          .filter((job) => {
+            const status = jobStatusesRef.current.get(job.id);
+            return status === undefined || !isSettled(status);
+          })
+          .map((job) => job.id),
+      onStatus: (id, status) => setJobStatuses((current) => new Map(current).set(id, status)),
+      onAuthError: () => setTokenState("expired"),
+      onCredits: (budget) => setCredits(budget),
+    });
+    poller.start();
+    return () => poller.stop();
+  }, [hasToken, jobs]);
 
   // Agent tools (docs/design/ai-integration.md §3.4): registered once for the
   // page's lifetime over the worker the Run button already drives. No second
@@ -357,6 +658,7 @@ export default function App() {
         if (data?.kind === "stac-items" && Array.isArray(data.items)) {
           const found = data.items as StacItem[];
           setItems(found);
+          setNextCursor(typeof data.next === "string" ? data.next : undefined);
           const runId = runIdRef.current;
           if (runId !== null) {
             artifactsRef.current.setSearch(
@@ -451,6 +753,7 @@ export default function App() {
         setRunning(false);
         setRunError(null);
         setLastRun({ status: "ok", ms: msg.durationMs });
+        recordFinishedRun(msg.runId, "ok", Math.round(msg.durationMs));
         startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setLogs((prev) => [
@@ -473,6 +776,13 @@ export default function App() {
         );
         setRunning(false);
         setLastRun({ status: "error", ms: sinceRunStart() });
+        const cancelled = msg.error.code === "CANCELED";
+        recordFinishedRun(
+          msg.runId,
+          cancelled ? "cancelled" : "error",
+          sinceRunStart(),
+          msg.error.message,
+        );
         startedAtRef.current = null;
         setWorkerFacts((prev) => ({ ...prev, phase: "ready", runId: null, startedAt: null }));
         setRunError(
@@ -496,6 +806,7 @@ export default function App() {
     // an agent-triggered run is otherwise indistinguishable from one the human
     // started, and the same console holds both (GLOSSARY "Run").
     setLogs((prev) => [...prev.slice(-199), runInitiatorLine(initiator)]);
+    currentInitiatorRef.current = initiator;
     startedAtRef.current = Date.now();
     const runId = client.run(runPrelude(bboxOverride, selectedRef.current) + script);
     runIdRef.current = runId;
@@ -508,9 +819,13 @@ export default function App() {
     return runId;
   }
 
-  function addPlugin(name: string, wasm: ArrayBuffer): void {
-    workerRef.current?.addPlugin(name, wasm);
-    setPlugins((prev) => (prev.includes(name) ? prev : [...prev, name]));
+  function addPlugin(identity: PluginIdentity, wasm: ArrayBuffer): void {
+    workerRef.current?.addPlugin(identity.name, wasm);
+    setPlugins((prev) =>
+      prev.some((plugin) => plugin.name === identity.name)
+        ? prev.map((plugin) => (plugin.name === identity.name ? identity : plugin))
+        : [...prev, identity],
+    );
   }
 
   function handleBbox(next: BBox): void {
@@ -537,6 +852,148 @@ export default function App() {
 
   function exportLayer(layerId: string, kind: ArtifactKind): void {
     exportArtifact(artifactsRef.current.getLayer(layerId, kind));
+  }
+
+  /** Export the whole project as a `.cwgp` file (#78). */
+  function exportProject(): void {
+    const snapshot = buildSnapshot({
+      script: codeRef.current,
+      sample: codeRef.current === SAMPLE_SCRIPT,
+      aoi: bboxRef.current,
+      basemap: basemapRef.current,
+      layers: layersRef.current.map((layer) => ({
+        layer: {
+          id: layer.id,
+          name: layer.name,
+          kind: layer.kind,
+          provenance: layer.provenance,
+          opacity: layer.opacity,
+          visible: layer.visible,
+          runId: layer.runId,
+          ...(layer.item !== undefined ? { item: layer.item } : {}),
+          ...(layer.kind === "png" ? { bbox: layer.bbox } : {}),
+        },
+        bytes: layer.bytes,
+      })),
+      runs: runsRef.current,
+      jobs: jobsRef.current.map((job) => ({
+        id: job.id,
+        title: job.title,
+        submittedAt: job.submittedAt,
+      })),
+      tools: [],
+      backend: backendNameRef.current,
+    });
+    const blobs = new Map<string, ArrayBuffer>();
+    for (const layer of layersRef.current) blobs.set(`blobs/${layer.id}`, layer.bytes);
+    const bytes = writeProjectFile(snapshot, blobs);
+    const filename = projectFileName();
+    const url = URL.createObjectURL(
+      new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/octet-stream" }),
+    );
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setLogs((prev) => [
+      ...prev.slice(-199),
+      `exported ${filename}, ${formatBytes(bytes.byteLength)}`,
+    ]);
+  }
+
+  /**
+   * Open a gallery example (#83): fetch its project file and take the exact
+   * import path a user's file takes, so the gallery cannot drift from the
+   * reader. A 404 here is a broken gallery, not a user error — it says so.
+   */
+  async function openGalleryExample(example: GalleryExample): Promise<void> {
+    const response = await fetch(`examples/${example.id}.cwgp`);
+    if (!response.ok) {
+      setProjectNotice(
+        `the example "${example.title}" is missing from this deployment (${response.status})`,
+      );
+      return;
+    }
+    await importProject(new File([await response.arrayBuffer()], `${example.id}.cwgp`));
+    setLogs((prev) => [...prev.slice(-199), `opened example ${example.id}`]);
+  }
+
+  /** Import a `.cwgp` file: parse, then apply it as the one project (#78). */
+  async function importProject(file: File): Promise<void> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const read = readProjectFile(bytes);
+    if (!read.ok) {
+      setProjectNotice(read.error);
+      return;
+    }
+    const { snapshot, blobs } = read.project;
+    // #84: a newer file is open read-only, so it is not written to storage at
+    // all — a reload would otherwise reopen the older project and look like
+    // data loss. The notice says so.
+    setProjectReadOnly(read.readOnly);
+    projectReadOnlyRef.current = read.readOnly;
+    if (!read.readOnly) {
+      // The file becomes the one project: write it first, so a reload after a
+      // failed apply still opens it, then apply it to the live page.
+      const saved = await saveProject(snapshot, blobs);
+      if (saved === null) {
+        setProjectNotice("the browser refused to store the project (private mode?)");
+        return;
+      }
+    }
+    setCode(snapshot.script);
+    setBbox(snapshot.aoi);
+    bboxRef.current = snapshot.aoi;
+    if (BASEMAPS.some((candidate) => candidate.id === snapshot.view.basemap)) {
+      setBasemap(snapshot.view.basemap as BasemapId);
+    }
+    setRunHistory(snapshot.runs);
+    // Layers rebuild exactly like boot restore: bytes for `restored`, a
+    // panel-only row (not even that, yet) for the other two verdicts.
+    const rebuilt: MapLayer[] = [];
+    for (const layer of snapshot.layers) {
+      const data = layer.blob === undefined ? undefined : (blobs.get(layer.blob) ?? undefined);
+      if (data === undefined) continue;
+      if (layer.kind === "png") {
+        rebuilt.push({
+          kind: "png",
+          requestId: `imported-${layer.id}`,
+          id: layer.id,
+          name: layer.name,
+          provenance: layer.provenance,
+          url: URL.createObjectURL(new Blob([data], { type: "image/png" })),
+          bbox: layer.bbox ?? [0, 0, 1, 1],
+          bytes: data,
+          item: layer.item,
+          opacity: layer.opacity,
+          visible: layer.visible,
+          runId: layer.runId,
+        });
+      } else {
+        rebuilt.push({
+          kind: "cog",
+          requestId: `imported-${layer.id}`,
+          id: layer.id,
+          name: layer.name,
+          provenance: layer.provenance,
+          bytes: data,
+          item: layer.item,
+          opacity: layer.opacity,
+          visible: layer.visible,
+          runId: layer.runId,
+        });
+      }
+    }
+    for (const layer of layersRef.current) {
+      if (layer.kind === "png") URL.revokeObjectURL(layer.url);
+    }
+    setLayers(rebuilt);
+    setProjectNotice(
+      read.readOnly
+        ? `opened read-only (newer schema): ${describeProject(snapshot)} — Export to make a writable copy`
+        : `imported: ${describeProject(snapshot)}`,
+    );
   }
 
   function removeLayer(layerId: string): void {
@@ -657,6 +1114,10 @@ export default function App() {
         <h1>Cloud WASM GIS</h1>
         <p className="proposition">
           Sentinel-2 → COG → NDVI, in your browser. No backend, no API key.
+          {/* ADR-0020: the app's semver, so a bug report can name the build. */}
+          <span className="version" data-testid="app-version">
+            v{__APP_VERSION__}
+          </span>
         </p>
         <div className="header-links" data-testid="header-links">
           <a href="https://github.com/zhu181/cloud-wasm-gis" target="_blank" rel="noreferrer">
@@ -711,21 +1172,36 @@ export default function App() {
             value={code}
             onChange={setCode}
             onRun={() => runScript(code, { kind: "button" })}
+            onReady={(api) => {
+              editorApiRef.current = api;
+            }}
           />
           <Splitter
             orientation="horizontal"
             label="Resize the script editor"
             testId="splitter-editor"
-            onDelta={(delta) =>
+            onDelta={(delta) => {
+              const left = leftRef.current;
+              // The editor's ceiling is the column's real height minus the
+              // fixed chrome (splitter, bar, rail) minus a panel floor — a
+              // measured number, not 70vh, which ignores the chrome and lets a
+              // short window collapse the panel area to 0px.
+              const chrome = left
+                ? [
+                    ...left.querySelectorAll<HTMLElement>(
+                      ".splitter-horizontal, .run-bar, .run-rail",
+                    ),
+                  ].reduce((sum, element) => sum + element.offsetHeight, 0)
+                : 0;
+              const available = (left?.clientHeight ?? window.innerHeight) - chrome;
               setEditorHeight((current) =>
                 clampEditorHeight(
-                  (current ??
-                    leftRef.current?.querySelector<HTMLElement>(".editor")?.offsetHeight ??
-                    352) + delta,
-                  window.innerHeight,
+                  (current ?? left?.querySelector<HTMLElement>(".editor")?.offsetHeight ?? 352) +
+                    delta,
+                  available,
                 ),
-              )
-            }
+              );
+            }}
           />
           <RunBar
             running={running}
@@ -736,6 +1212,14 @@ export default function App() {
             layerCount={layers.length}
             logCount={logs.length}
             onRun={() => runScript(code, { kind: "button" })}
+            onCancel={() => {
+              const runId = runIdRef.current;
+              if (runId === null) return;
+              workerRef.current?.cancel(runId);
+              // The terminal message arrives from the worker; the rail says so
+              // immediately, because a cooperative cancel can take a moment.
+              setLogs((prev) => [...prev.slice(-199), "cancel requested"]);
+            }}
             onSample={() => setCode(OPENEO_SCRIPT)}
             onClear={() => setLogs([])}
             onCopy={() => {
@@ -752,10 +1236,18 @@ export default function App() {
                 setSearch(params);
                 runScript(searchScript(params), { kind: "explorer" });
               }}
+              next={nextCursor}
+              onPage={(params, cursor) => {
+                setSearch(params);
+                runScript(searchScript(params, cursor), { kind: "explorer" });
+              }}
               onOpenEO={(script) => runScript(script, { kind: "explorer" })}
             />
             <JobPanel
               jobs={jobs}
+              statuses={jobStatuses}
+              tokenState={hasToken ? tokenState : "absent"}
+              credits={credits}
               onResume={(job) => setCode(resumeScript(job))}
               onForget={(id) => setJobs(forgetJob(id))}
             />
@@ -772,6 +1264,13 @@ export default function App() {
               onSelect={(id) => setSelectedItemId(id)}
               onDownload={() => exportArtifact(artifactsRef.current.currentSearch())}
             />
+            <ProjectPanel
+              notice={projectNotice}
+              quotaWarn={quotaWarn}
+              readOnly={projectReadOnly}
+              onExport={exportProject}
+              onImport={(file) => void importProject(file)}
+            />
             <LayerPanel
               layers={layers}
               onDownload={exportLayer}
@@ -782,12 +1281,18 @@ export default function App() {
               extents={extents}
               onZoom={zoomToLayer}
             />
+            <CataloguePanel onInsert={(text) => editorApiRef.current?.insertAtCursor(text)} />
+            <GalleryPanel
+              examples={GALLERY}
+              onOpen={(example) => void openGalleryExample(example)}
+            />
             <PluginPanel plugins={plugins} onAdd={addPlugin} />
             <LoginPanel
               backend={backend}
               onToken={(token) => {
                 tokenRef.current = token;
                 setHasToken(true);
+                setTokenState("present"); // a fresh paste clears the expired state (#80)
                 // The worker is where ctx.openeo runs; a fresh worker (after a
                 // plugin timeout) is re-seeded from the client's stored token.
                 workerRef.current?.init({

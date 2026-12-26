@@ -6,7 +6,7 @@
 // `search` is built from those same values — so the search that runs is the one
 // the user can see.
 
-import { DEFAULT_SEARCH, type SearchParams } from "../editor/sample.ts";
+import { DEFAULT_SEARCH, type SearchParams, type SceneSort } from "../editor/sample.ts";
 
 /** The only fields that can be wrong: clamping corrects the numbers. */
 export type ExplorerField = "from" | "to";
@@ -24,6 +24,33 @@ export interface ExplorerValues {
 
 export interface ExplorerInput extends ExplorerValues {
   collection?: string;
+  sort?: SceneSort;
+}
+
+/** The v1 datetime presets (#74) — a season window around today, so a search
+ *  means something without typing four digits twice. */
+export const DATE_PRESETS = [
+  { id: "30d", label: "Last 30 days", days: 30 },
+  { id: "90d", label: "Last 90 days", days: 90 },
+  { id: "1y", label: "Last year", days: 365 },
+] as const;
+
+export type DatePresetId = (typeof DATE_PRESETS)[number]["id"];
+
+function isoDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** A preset as a "start/end" interval, both ends closed, end = today.
+ *  `today` is passed in so the preset is a pure function of the clock. */
+export function presetRange(
+  id: DatePresetId,
+  today: Date = new Date(),
+): { start: string; end: string } {
+  const preset = DATE_PRESETS.find((candidate) => candidate.id === id) ?? DATE_PRESETS[0];
+  const end = isoDay(today);
+  const startDate = new Date(today.getTime() - preset.days * 86_400_000);
+  return { start: isoDay(startDate), end };
 }
 
 export interface ExplorerCheck {
@@ -73,6 +100,7 @@ export function checkExplorer(input: ExplorerInput): ExplorerCheck {
     invalid.length === 0
       ? {
           ...(input.collection === undefined ? {} : { collection: input.collection }),
+          ...(input.sort === undefined ? {} : { sort: input.sort }),
           datetime: join(values.start, values.end),
           maxCloud: cloud,
           limit,

@@ -109,6 +109,9 @@ interface StacApi {
     collections?: string[];
     limit?: number; // default 20, max 100
     query?: Record<string, unknown>; // e.g. { "eo:cloud_cover": { lt: 20 } }
+    /** Catalogue-side ordering (#74): [{ field: "properties.eo:cloud_cover",
+     *  direction: "asc" }]. Unset means the server's order. */
+    sortby?: { field: string; direction: "asc" | "desc" }[];
     cursor?: string;
   }): Promise<ItemCollection>;
 }
@@ -128,15 +131,29 @@ interface RasterApi {
 
   /** Whole-file fetch of one asset's COG bytes — the road to
    *  `ctx.map.addLayer(name, bytes)`. Costs the whole file, so `window()` stays
-   *  the default read path (ctx-api §3). */
-  load(item: StacItem, opts?: { asset?: string }): Promise<CogBytes>;
+   *  the default read path (ctx-api §3). With `window` (WGS84 bbox) and/or
+   *  `level`, the whole file is still fetched, but only the requested window
+   *  is decoded and re-encoded as a f64 COG (#75) — a smaller, correctly
+   *  georeferenced layer for addLayer. Range-read economics remain in
+   *  `window()`; a load without window/level returns the file untouched. */
+  load(
+    item: StacItem,
+    opts?: {
+      asset?: string; // default "visual" | first raster asset
+      window?: BBox; // decode only this WGS84 window, re-encode as COG
+      level?: number; // overview index (0 = full resolution)
+    },
+  ): Promise<CogBytes>;
 
   /** Parse in-memory COG bytes into a handle for band reads. The wasm module
    *  loads on first use, so this is async even though the parse itself is a
    *  synchronous kernel call (ctx-api §3). Dispose the handle when done. */
   open(bytes: CogBytes | ArrayBuffer): Promise<RasterHandle>;
 
-  /** One band as row-major f64 — a copy that survives the handle (ctx-api §3). */
+  /** One band as row-major f64 — a copy that survives the handle (ctx-api §3).
+   *  Normalized (#75): every pixel equal to the file's nodata reads as NaN,
+   *  so scripts branch on `Number.isNaN` instead of a sentinel; the handle
+   *  still reports the original nodata. */
   readBand(handle: RasterHandle, band: number): Float64Array;
 
   /** Min/max/mean over a band's valid pixels (NaN and nodata skipped), plus
@@ -213,7 +230,8 @@ interface MapApi {
   fit(bbox: BBox, opts?: { padding?: number; maxZoom?: number }): Promise<void>;
 }
 
-/** The v1 kernel surface: five curated geolibre-wasm tools (ctx-api §5). */
+/** The v1 kernel surface: the full geolibre-wasm catalogue behind one adapter
+ *  (ADR-0020, #76), with five curated ids as sugar over it. */
 type V1ToolId =
   | "raster_calculator"
   | "reproject_raster"
@@ -223,20 +241,21 @@ type V1ToolId =
 
 interface ToolResult {
   exitCode: number; // 0 on success; a non-zero exit throws TOOL_FAILED instead
-  stdout: string[]; // the tool's console lines, in order
+  stdout: string[]; // the tool's console lines, in order (capped at 64 KiB)
   files: Record<string, ArrayBuffer>; // output files, keyed by path relative to /work
-  item: StacItem; // provenance: assets point at `local://<runId>/<path>`
+  item: StacItem; // provenance: tool, manifest version, script hash, parents
 }
 
 interface RunApi {
-  /** The allowlist with the kernel's own one-line summaries. */
+  /** The curated five with the kernel's own one-line summaries. */
   listTools(): Promise<{ id: V1ToolId; summary: string }[]>;
-  /** Runs one allowlisted tool. `input` keys are written under /work — address
-   *  them as /work/<key> in args. Missing --output is injected (§10.7). */
-  tool(
-    id: V1ToolId,
-    opts?: { args?: string[]; input?: Record<string, ArrayBuffer> },
-  ): Promise<ToolResult>;
+  /** Runs one tool from the catalogue (all 1066 ids). `params` is the tool's
+   *  manifest, strictly: an unknown key, an out-of-range enum value or a
+   *  string where the manifest says number is an error, never a coercion.
+   *  Raster/vector bytes go in as ArrayBuffer (placed under /work); a missing
+   *  output is injected. A Tool can only touch /work, outputs are capped at 50
+   *  files / 256 MiB per run, and there is no security sandbox. */
+  tool(id: string, params?: Record<string, unknown>): Promise<ToolResult>;
   /** Cell-by-cell band math: 'nir'/'red' in `expression` refer to `inputs` keys. */
   rasterCalculator(q: {
     expression: string;

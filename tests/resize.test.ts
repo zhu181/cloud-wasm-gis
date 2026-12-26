@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   EDITOR_MIN_PX,
+  PANEL_MIN_HEIGHT_PX,
   PANEL_MIN_PX,
   clampEditorHeight,
   clampLeftWidth,
@@ -12,9 +13,17 @@ describe("splitter sizing", () => {
     expect(clampEditorHeight(0, 200)).toBe(EDITOR_MIN_PX);
   });
 
-  it("caps the editor at 70% of the viewport so panels keep a scroll region", () => {
-    expect(clampEditorHeight(5000, 1000)).toBe(700);
+  it("caps the editor at the column's height minus the panel floor, not a viewport percentage", () => {
+    // 400px of column above the chrome: 400 - 64 leaves the panels 64px.
+    expect(clampEditorHeight(5000, 400)).toBe(400 - PANEL_MIN_HEIGHT_PX);
     expect(clampEditorHeight(600, 1000)).toBe(600);
+    // The ceiling is measured, so a short window cannot collapse the panels:
+    // 500px of column above the chrome still reserves the floor.
+    expect(clampEditorHeight(5000, 500)).toBe(500 - PANEL_MIN_HEIGHT_PX);
+    // Unless the column is too short for both bounds: the floor wins, as with
+    // the width clamp below, because an unusable editor is worse than a small
+    // panel area — the area still scrolls, so the page still fits.
+    expect(clampEditorHeight(400, 200)).toBe(EDITOR_MIN_PX);
   });
 
   it("keeps the left column between a panel's width and 70% of the workspace", () => {

@@ -8,9 +8,11 @@
 
 import { collectBuffers } from "./protocol.ts";
 import type { ErrorPayload, FromWorker, RunId, StacItem, ToWorker } from "./protocol.ts";
+import { type BudgetLedger, formatBytes } from "./runner/budget.ts";
 import { assembleCtx } from "./runner/ctx.ts";
+import { createLogApi } from "./runner/log.ts";
 import { installDoMParserShim } from "./runner/dom.ts";
-import { toCtxError } from "./runner/errors.ts";
+import { CtxError, toCtxError } from "./runner/errors.ts";
 import { compileScript } from "./runner/sandbox.ts";
 
 export interface WorkerBus {
@@ -25,10 +27,40 @@ export type WorkerPost = (msg: FromWorker, transfer?: Transferable[]) => void;
 export interface ActiveRun {
   runId: RunId;
   cancelled: boolean;
-  /** layerRequestId → resolver for the pending ctx.map.addLayer promise. */
-  layerAcks: Map<string, (layerId: string) => void>;
-  /** fitRequestId → resolver for the pending ctx.map.fit promise. */
-  fitAcks: Map<string, () => void>;
+  /** layerRequestId → the pending ctx.map.addLayer promise's settle pair. */
+  layerAcks: Map<string, AckSettlers<string>>;
+  /** fitRequestId → the pending ctx.map.fit promise's settle pair. */
+  fitAcks: Map<string, AckSettlers<void>>;
+}
+
+/** What the bus keeps for one un-acked `layer`/`fit` request: the promise must
+ *  settle when the run ends (worker-protocol §2: "or the run ends"), not only
+ *  when main acks it — a script awaiting a layer the map never mounted would
+ *  otherwise leave a promise pending for the worker's lifetime. */
+export interface AckSettlers<T> {
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+}
+
+/** wasm guest failures that mean the instance is out of memory rather than the
+ *  script being wrong (#71). The kernel's own budget (ctx-api §9) throws QUOTA
+ *  with its own message; these are the cases it cannot pre-empt — a guest that
+ *  traps inside `WebAssembly.Memory.grow`, or one the browser OOM-killed. */
+const OOM_PATTERN =
+  /out of memory|memory access out of bounds|Cannot allocate wasm memory|Array buffer allocation failed|RuntimeError: unreachable/i;
+
+export const OOM_MESSAGE = "worker ran out of memory — history preserved";
+
+/** The #71 OOM contract: the explicit message a run reports when the wasm heap
+ *  is exhausted, and the flag that tells main to replace the worker. */
+export function oomError(cause: unknown): ErrorPayload {
+  return {
+    code: "QUOTA",
+    message: OOM_MESSAGE,
+    hint: "the worker is being replaced; layers already on the map stay, re-run the script for anything it had not finished",
+    ...(cause instanceof Error ? { cause: cause.message } : {}),
+    oom: true,
+  };
 }
 
 /** ADR-0005 normalisation of a run's final output into a result item. */
@@ -90,34 +122,73 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
   const finish = (run: ActiveRun, msg: FromWorker): void => {
     if (active !== run) return; // defensive: terminal message already sent
     active = null;
+    // §2 "or the run ends": nothing will ack these now.
+    rejectPending(run);
     post(msg);
+  };
+
+  /** Rejects every pending `layer`/`fit` ack with CANCELED (ctx-api §7:
+   *  committed layers stay, requests the map never answered do not hang). */
+  function rejectPending(run: ActiveRun): void {
+    const reason = new CtxError("the run was cancelled", {
+      code: "CANCELED",
+      hint: "the layer request was not acknowledged before the run ended",
+    });
+    for (const ack of run.layerAcks.values()) ack.reject(reason);
+    for (const ack of run.fitAcks.values()) ack.reject(reason);
+    run.layerAcks.clear();
+    run.fitAcks.clear();
+  }
+
+  // #70: the peak a run reached goes into its console as a log line, so the
+  // budget is visible in the record without a protocol change. Silent when the
+  // run never reserved anything (most do not).
+  const reportBudget = (ledger: BudgetLedger, run: ActiveRun, once: { done: boolean }): void => {
+    if (once.done || ledger.peak === 0) return;
+    once.done = true;
+    const report = ledger.report();
+    createLogApi({ runId: run.runId, post }).info(
+      `memory: peak ${formatBytes(report.peak)} retained this run`,
+      {
+        kind: "memory-peak",
+        peak: report.peak,
+        softLimit: report.softLimit,
+        hardLimit: report.hardLimit,
+        warned: ledger.warned,
+      },
+    );
   };
 
   const runScript = async (run: ActiveRun, code: string): Promise<void> => {
     const startedAt = performance.now();
     const stdout: string[] = [];
     let dispose: (() => void) | null = null;
+    let budget: BudgetLedger | null = null;
+    const reportOnce = { done: false };
     try {
       const assembly = assembleCtx({
         runId: run.runId,
         post,
         isCancelled: () => run.cancelled,
         stdout,
-        registerLayerAck: (layerRequestId, resolve) => {
-          run.layerAcks.set(layerRequestId, resolve);
+        registerLayerAck: (layerRequestId, resolve, reject) => {
+          run.layerAcks.set(layerRequestId, { resolve, reject });
         },
-        registerFitAck: (fitRequestId, resolve) => {
-          run.fitAcks.set(fitRequestId, resolve);
+        registerFitAck: (fitRequestId, resolve, reject) => {
+          run.fitAcks.set(fitRequestId, { resolve, reject });
         },
         plugins,
         accessToken,
         backendUrl,
+        code,
       });
       dispose = () => assembly.dispose();
+      budget = assembly.budget;
       const ctx = assembly.ctx;
       const script = compileScript(code);
       const value = await script(ctx);
       ctx.checkCancel(); // a cancel that landed before the terminal message wins
+      reportBudget(budget, run, reportOnce);
       finish(run, {
         type: "result",
         runId: run.runId,
@@ -126,6 +197,12 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
         durationMs: performance.now() - startedAt,
       });
     } catch (e) {
+      // #71: an out-of-memory guest gets the explicit message (and main
+      // replaces the worker); everything else keeps its own code.
+      if (e instanceof Error && OOM_PATTERN.test(e.message)) {
+        finish(run, { type: "error", runId: run.runId, error: oomError(e) });
+        return;
+      }
       const err = toCtxError(e, "INTERNAL");
       const error: ErrorPayload = {
         code: err.code,
@@ -147,6 +224,8 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
       // §9/§10 rule 5: raster handles the script left open are freed here, so a
       // long-lived worker does not accumulate wasm memory across runs.
       dispose?.();
+      // A run that ended in an error never reached reportBudget above.
+      if (budget !== null) reportBudget(budget, run, reportOnce);
     }
   };
 
@@ -196,21 +275,27 @@ export function createWorkerBus(postToPage: WorkerPost): WorkerBus {
           break;
         }
         case "cancel":
-          if (active !== null && active.runId === msg.runId) active.cancelled = true;
+          if (active !== null && active.runId === msg.runId) {
+            active.cancelled = true;
+            // §2: pending, un-acked requests reject with CANCELED now, so a
+            // script parked on `await ctx.map.addLayer(...)` resumes (into
+            // checkCancel) instead of waiting for an ack that will not come.
+            rejectPending(active);
+          }
           break;
         case "layerAdded": {
-          const resolve = active?.layerAcks.get(msg.layerRequestId);
-          if (resolve) {
+          const ack = active?.layerAcks.get(msg.layerRequestId);
+          if (ack) {
             active?.layerAcks.delete(msg.layerRequestId);
-            resolve(msg.layerId);
+            ack.resolve(msg.layerId);
           }
           break;
         }
         case "fitDone": {
-          const resolve = active?.fitAcks.get(msg.fitRequestId);
-          if (resolve) {
+          const ack = active?.fitAcks.get(msg.fitRequestId);
+          if (ack) {
             active?.fitAcks.delete(msg.fitRequestId);
-            resolve();
+            ack.resolve();
           }
           break;
         }

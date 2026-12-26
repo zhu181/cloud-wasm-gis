@@ -13,13 +13,16 @@ export interface RunBarProps {
   layerCount: number;
   logCount: number;
   onRun: () => void;
+  /** Cooperative cancel of the run in flight (#71); the worker escalates to a
+   *  terminate when a plugin `_start` is holding it. */
+  onCancel: () => void;
   onSample: () => void;
   onClear: () => void;
   onCopy: () => void;
 }
 
 export function RunBar(props: RunBarProps) {
-  const { running, runError, logCount, onRun, onSample, onClear, onCopy } = props;
+  const { running, runError, logCount, onRun, onCancel, onSample, onClear, onCopy } = props;
   const snapshot = {
     running,
     elapsedMs: props.elapsedMs,
@@ -43,6 +46,15 @@ export function RunBar(props: RunBarProps) {
         onClick={onRun}
       >
         {running ? "Running…" : "Run script"}
+      </button>
+      <button
+        type="button"
+        className="quiet bar-action"
+        data-testid="cancel-button"
+        disabled={!running}
+        onClick={onCancel}
+      >
+        Cancel
       </button>
       <button
         type="button"

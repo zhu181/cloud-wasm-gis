@@ -66,6 +66,13 @@ header {
   font-size: 0.8125rem;
 }
 
+/* The app's semver (ADR-0020), quieter than the proposition it trails. */
+.version {
+  margin-left: 0.5rem;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The header's outbound links, right-aligned where the milestone chips were.
    The References popover hangs from the row's end so it never widens the page:
    `max-width` is bounded by the viewport, not by the header's content. */
@@ -142,6 +149,11 @@ header {
   flex-direction: column;
   gap: 0.75rem;
   padding-right: 0.25rem;
+  /* Containing block for the `.sr-only` labels inside the panels. Without it
+     they resolve against the initial containing block at their static
+     position — far down the scrolled content — and stretch the document
+     past the viewport, so the whole page scrolls on desktop. */
+  position: relative;
 }
 
 .splitter {
@@ -222,13 +234,28 @@ header {
   white-space: nowrap;
 }
 
+/* Export/import pair: a group so the file input's label reads as one button. */
+.project-actions {
+  display: flex;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.import-label {
+  cursor: pointer;
+}
+
 /* The toolbar's phrase and its short form; the breakpoint below swaps them. */
 .map-toolbar .aoi-short {
   display: none;
 }
 
+/* 22rem is the desktop default, but never more than 45% of the viewport: on a
+   short window a fixed 352px editor leaves the panel column 0px tall, which is
+   the whole left column gone. min() keeps the cap honest through a resize,
+   which a number computed once in JS would not. */
 .editor {
-  height: var(--editor-height, 22rem);
+  height: var(--editor-height, min(22rem, 45vh));
   flex: 0 0 auto;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -601,8 +628,89 @@ header {
   letter-spacing: 0.04em;
 }
 
+/* The tool catalogue (#77): a long list, so it scrolls on its own. */
+.catalogue-panel .row-actions {
+  gap: 0.35rem;
+}
+
+.catalogue-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.catalogue-panel select {
+  flex: 0 0 auto;
+  max-width: 45%;
+}
+
+.catalogue-safety {
+  font-size: 0.75rem;
+}
+
+.tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 22rem;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.tool-row {
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tool-row-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-id {
+  font-family: var(--mono, ui-monospace, monospace);
+}
+
+.tool-summary {
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+}
+
+.tool-params {
+  margin: 0.35rem 0;
+  padding-left: 1rem;
+  font-size: 0.75rem;
+}
+
 .badge-local {
   color: var(--ok);
+}
+
+/* #73: an unreadable asset lists, marked — the row keeps its place in the
+   list and loses only its click affordance. */
+.badge-warn {
+  color: var(--danger);
+}
+
+.row.stac.unreachable {
+  cursor: not-allowed;
+}
+
+.row.stac.unreachable .row-title,
+.row.stac.unreachable .row-meta {
+  opacity: 0.6;
+}
+
+.reach-note {
+  margin: 0.25rem 0 0.5rem;
 }
 
 .badge-stac {

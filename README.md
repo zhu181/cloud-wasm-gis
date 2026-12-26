@@ -39,6 +39,46 @@ decisions live in [`docs/adr/`](docs/adr/); the prototype's contract is
    window of the red and nir COG bands with HTTP range requests, computes NDVI in the worker and
    paints the result as a PNG layer — then the layer appears in the Layers row on the map.
 
+## Examples
+
+The **Examples** panel in the left column lists four runnable projects. Each is a real `.cwgp` file,
+not copy-paste: opening one imports it through the same reader a user's exported file takes, so the
+gallery exercises the project format every time it is used. They are checked into `public/examples/`
+and executed by `tests/examples.spec.ts` in CI.
+
+| Example | What it shows | Account |
+| --- | --- | --- |
+| **COG windows → NDVI → layer** | The star chain: search, range reads, NDVI in JS, a palette layer | none |
+| **Raster math in the kernel** | `raster_calculator` over windowed COGs, back on the map as a COG layer | none |
+| **A CDSE batch job** | `ctx.openeo.submit` → poll → result; work that outlives the tab | CDSE token |
+| **Run your own plugin** | A wasm32-wasip1 module you built from `examples/plugin-template/` | none |
+
+The example scripts live in [`src/gallery.ts`](src/gallery.ts); the project files are generated from
+them by `scripts/generate-examples.mjs` (run by `prebuild`/`pretest`). Editing an example means editing
+that file, never the zip.
+
+## The `ctx` reference
+
+The script-facing API is [`docs/ctx-api.md`](docs/ctx-api.md). It is single-sourced: the in-app
+`get_ctx_api` tool serves the same file, and `scripts/check-docs.mjs` fails CI if the `ctx.d.ts`
+declarations and the doc's `##` sections drift apart. The Tool catalogue (all 1066 ids) is generated
+from the manifests by `scripts/generate-tool-catalogue.mjs` and feeds the editor's completions, the
+Catalogue panel, and `get_ctx_api`'s tools section.
+
+## Tutorials
+
+- **The star chain, line by line** — [`docs/ctx-api.md` §3](docs/ctx-api.md) (`ctx.raster`) and
+  [§3b](docs/ctx-api.md) (`ctx.map`).
+- **Projects** — the `.cwgp` format, `schemaVersion` and the three restore verdicts (`restored` /
+  `re-derived` / `gone`) are pinned by #78/#79 in [`docs/adr/`](docs/adr/); the code is
+  [`src/project/`](src/project/). Export writes a zip of `manifest.json` + `blobs/<layerId>`; import
+  reads it, and a blob the manifest names but the file lacks restores as `gone` rather than failing.
+- **Writing a plugin** — [`docs/plugin-authoring.md`](docs/plugin-authoring.md), with
+  [`examples/plugin-template/`](examples/plugin-template/).
+- **Agent note** — the in-app assistant calls `run_script` and `get_ctx_api`; the surfaces it can
+  reach are the ones `ctx` documents, and nothing else.
+
+
 ## What works
 
 **M1 — the star chain (no account, no key).** The chain in step 3 above. `tests/star-chain.spec.ts`
@@ -153,6 +193,8 @@ retired; the service binding is the backend's only public path.
   [`docs/acceptance.md`](docs/acceptance.md) acceptance checklist and evidence log ·
   [`docs/thin-backend.md`](docs/thin-backend.md) the optional backend ·
   [`docs/openeo-device-login.md`](docs/openeo-device-login.md) the M3 login ·
+  [`docs/plugin-authoring.md`](docs/plugin-authoring.md) writing a `.wasm` plugin
+  ([`examples/plugin-template/`](examples/plugin-template/)) ·
   [`docs/design/`](docs/design/) the design set (prototype, run rail, AI integration).
 - Glossary — [`GLOSSARY.md`](GLOSSARY.md), the shared vocabulary the docs and the code use.
 

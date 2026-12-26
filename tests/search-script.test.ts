@@ -25,6 +25,8 @@ describe("the generated search script", () => {
       datetime: "2024-01-01/2024-12-31",
       maxCloud: 60,
       limit: 8,
+      // #74: the clearest scene first, so "add as layer" opens the obvious one.
+      sort: "cloud",
     });
   });
 
@@ -84,5 +86,42 @@ describe("the resume script", () => {
     // `$` and `"` are dropped by resumeScript's sanitiser, so the emitted
     // literal has exactly the two backticks that make it a literal.
     expect(layerLine).toBe("  `resumed: a b {x} c`,");
+  });
+});
+
+describe("sort and paging (#74)", () => {
+  it("splices a catalogue sortby, and omits it when no sort was chosen", () => {
+    const params = {
+      datetime: "2024-01-01/2024-12-31",
+      maxCloud: 60,
+      limit: 8,
+    };
+    expect(searchScript(params)).not.toContain("sortby:");
+
+    const sorted = searchScript({ ...params, sort: "date-desc" });
+    expect(sorted).toContain('sortby: [{"field":"datetime","direction":"desc"}]');
+
+    const byCloud = searchScript({ ...params, sort: "cloud" });
+    expect(byCloud).toContain('"field":"properties.eo:cloud_cover"');
+    expect(byCloud).toContain('"direction":"asc"');
+  });
+
+  it("splices the cursor only when paging, so page one stays unchanged", () => {
+    const params = { datetime: "2024-01-01/2024-12-31", maxCloud: 60, limit: 8 };
+    expect(searchScript(params)).not.toContain("cursor:");
+    expect(searchScript(params, '{"token":"abc"}')).toContain('cursor: "{\\"token\\":\\"abc\\"}"');
+  });
+
+  it("a paged script carries every field the first page did", () => {
+    const params = {
+      datetime: "2024-01-01/2024-12-31",
+      maxCloud: 60,
+      limit: 8,
+      sort: "cloud" as const,
+    };
+    const first = searchScript(params);
+    const paged = searchScript(params, "page-2");
+    // Paging adds the cursor and changes nothing else.
+    expect(paged.replace(/  cursor: .*\n/, "")).toBe(first);
   });
 });

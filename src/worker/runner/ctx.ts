@@ -4,12 +4,14 @@
 // worker enforces checked against one declaration file.
 
 import type { Ctx, MapApi, MapImage, PluginApi } from "../../editor/ctx.d.ts";
-import type { BBox, FromWorker, RunId, StacItem } from "../protocol.ts";
+import type { BBox, FromWorker, LayerPayload, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
+import { createBudgetLedger, type BudgetLedger } from "./budget.ts";
 import { createRunApi } from "./kernel.ts";
+import { scriptHash } from "./tool-adapter.ts";
 import { createLogApi } from "./log.ts";
 import { createPluginApi } from "./plugin-api.ts";
-import { cogLayerPayload, pngLayerPayload } from "./map.ts";
+import { cogLayerPayload, payloadBytes, pngLayerPayload } from "./map.ts";
 import { createOpenEoApi } from "./openeo.ts";
 import { createRasterApi } from "./raster.ts";
 import { createStacApi } from "./stac.ts";
@@ -23,12 +25,21 @@ export interface CtxRunHooks {
   isCancelled: () => boolean;
   /** Merged tool/stdout lines for the console pane. */
   stdout: string[];
-  /** Registers the resolver the bus calls when the main thread acks a layer
-   *  (`layerAdded`, worker-protocol §2). */
-  registerLayerAck: (layerRequestId: string, resolve: (layerId: string) => void) => void;
-  /** Registers the resolver the bus calls once the map has moved (`fitDone`,
-   *  worker-protocol §2). */
-  registerFitAck: (fitRequestId: string, resolve: () => void) => void;
+  /** Registers the settle pair the bus calls when the main thread acks a layer
+   *  (`layerAdded`, worker-protocol §2) — and rejects with CANCELED when the
+   *  run ends without an ack. */
+  registerLayerAck: (
+    layerRequestId: string,
+    resolve: (layerId: string) => void,
+    reject: (reason: unknown) => void,
+  ) => void;
+  /** Registers the settle pair the bus calls once the map has moved (`fitDone`,
+   *  worker-protocol §2); rejected with CANCELED when the run ends first. */
+  registerFitAck: (
+    fitRequestId: string,
+    resolve: () => void,
+    reject: (reason: unknown) => void,
+  ) => void;
   /** Plugins uploaded this session, by name (worker-protocol §2 `plugin`). */
   plugins?: ReadonlyMap<string, ArrayBuffer>;
   /** The pasted openEO token, when the page has one (ADR-0010). Read-only from
@@ -36,6 +47,8 @@ export interface CtxRunHooks {
   accessToken?: string | null;
   /** Optional thin backend (ADR-0011); the only route for CDSE range reads. */
   backendUrl?: string | null;
+  /** The script text of this run, hashed for provenance (#76). */
+  code?: string;
 }
 
 /** One run's ctx plus its teardown. `dispose()` releases what the script left
@@ -43,6 +56,8 @@ export interface CtxRunHooks {
  *  or thrown run leaks wasm memory otherwise. */
 export interface CtxAssembly {
   ctx: Ctx;
+  /** The run's total-memory ledger (#70); the worker reports its peak at run end. */
+  budget: BudgetLedger;
   dispose(): void;
 }
 
@@ -73,6 +88,28 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
   };
   const signal = abort.signal;
   const log = createLogApi({ runId: hooks.runId, post: hooks.post });
+  // #70: one ledger per run, counting every byte the worker retains — handles,
+  // COG bytes, tool output and the layer payloads handed to the page. Soft
+  // line 1 GiB (warn once, keep going), hard line 1.5 GiB (refuse before
+  // allocating), both from the resolution.
+  const budget: BudgetLedger = createBudgetLedger({
+    onSoftWarn: (report) => {
+      const biggest = report.entries[0];
+      log.warn(
+        `memory: ${(report.total / 2 ** 30).toFixed(2)} GiB retained — past the ${(report.softLimit / 2 ** 30).toFixed(1)} GiB soft line` +
+          (biggest === undefined
+            ? ""
+            : `; ${biggest.label} holds ${(biggest.bytes / 2 ** 30).toFixed(2)} GiB`),
+        {
+          kind: "memory",
+          total: report.total,
+          softLimit: report.softLimit,
+          hardLimit: report.hardLimit,
+          holders: report.entries.slice(0, 5),
+        },
+      );
+    },
+  });
   const map: MapApi = {
     async addLayer(
       name: string,
@@ -87,11 +124,19 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       },
     ) {
       checkCancel();
-      const request = (payload: ReturnType<typeof pngLayerPayload>, bbox: BBox) => {
+      const request = (payload: LayerPayload, bbox: BBox) => {
+        // #70: the payload is transferred, not freed — the page keeps it for as
+        // long as the layer is on the map, so it counts against the run.
+        budget.reserve(`layer "${name}"`, payloadBytes(payload));
         const layerRequestId = crypto.randomUUID();
-        const ack = new Promise<string>((resolve) =>
-          hooks.registerLayerAck(layerRequestId, resolve),
+        const ack = new Promise<string>((resolve, reject) =>
+          hooks.registerLayerAck(layerRequestId, resolve, reject),
         );
+        // The script may hand the promise off without awaiting it (fire and
+        // forget is legal); a run-end rejection then must not surface as an
+        // unhandled rejection, which would poison the whole page. The script's
+        // own `await` still observes it.
+        ack.catch(() => undefined);
         hooks.post({
           type: "layer",
           runId: hooks.runId,
@@ -155,7 +200,10 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       // camera has actually moved, so `await` orders the next statement after
       // the fit rather than after the postMessage (§3b).
       const fitRequestId = crypto.randomUUID();
-      const ack = new Promise<void>((resolve) => hooks.registerFitAck(fitRequestId, resolve));
+      const ack = new Promise<void>((resolve, reject) =>
+        hooks.registerFitAck(fitRequestId, resolve, reject),
+      );
+      ack.catch(() => undefined); // see the addLayer note: fire-and-forget is legal
       hooks.post({
         type: "fit",
         runId: hooks.runId,
@@ -176,8 +224,19 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
     stdout: hooks.stdout,
     plugins: hooks.plugins ?? new Map(),
   });
+  // #76 provenance: item ids whose bytes this run read become the produced
+  // item's parents, and the script's hash says which code produced them.
+  const parentItems = new Set<string>();
+  const runApi = createRunApi({
+    checkCancel,
+    log,
+    runId: hooks.runId,
+    parentItems,
+    budget,
+    ...(hooks.code !== undefined ? { scriptHash: scriptHash(hooks.code) } : {}),
+  });
   const ctx: Ctx = {
-    run: createRunApi({ checkCancel, log, runId: hooks.runId }),
+    run: runApi,
     plugin,
     v: 1,
     capabilities: { memoryBudget: DEFAULT_MEMORY_BUDGET, stac: "earth-search-v1", raster: ["cog"] },
@@ -190,8 +249,10 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
       log,
       signal,
       memoryBudget: DEFAULT_MEMORY_BUDGET,
+      budget,
       backendUrl: hooks.backendUrl ?? null,
       onCleanup: (release) => cleanups.push(release),
+      onItemRead: (itemId) => parentItems.add(itemId),
     }),
     map,
     openeo: createOpenEoApi({
@@ -202,6 +263,7 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
   };
   return {
     ctx,
+    budget,
     dispose() {
       for (const cleanup of cleanups.splice(0)) {
         try {

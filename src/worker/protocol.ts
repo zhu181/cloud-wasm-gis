@@ -83,6 +83,10 @@ export interface ErrorPayload {
   message: string;
   hint?: string;
   cause?: string; // stringified original, for the console pane only
+  // The wasm heap ran out (#71, ctx-api §10 rule 6): main replaces the worker
+  // after delivering this message, because a guest that trapped on allocation
+  // leaves the instance unusable. Never set on plugin-budget kills.
+  oom?: boolean;
 }
 
 export type LayerPayload =

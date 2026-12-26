@@ -11,7 +11,10 @@ where they bind.
 
 Three instruments, one per question the prototype must answer:
 
-1. **Playwright smoke** (automated) — the star chain works, on the real network.
+1. **Playwright smoke** (automated) — the star chain works, on the real network. As of #71/#84
+   every PR runs the whole gate (`.github/workflows/ci.yml`): `vp check` (format/lint/types), the
+   dependency audit, the unit suite, the Playwright specs, and the §2 measurement with a 20 %
+   regression bar — in that order, so a PR that fails the cheap jobs never spends a browser run.
 2. **The 2-second budget** (manual, reference machine) — small data is fast.
 3. **Manual checklists** — the plugin (M2) and openEO (M3) chains.
 
@@ -108,14 +111,14 @@ The best egress available to this project is 2.77 Mbps (18× short of the precon
 number cannot be produced here; what the evidence log records instead is the page's own share
 (573–1380 ms) and the transfer time tagged with its route.
 
-**It is not measured in CI.** The spike proved why: S3 COG fetches are
-TTFB-dominated and vary from 5 s to 98 s depending on egress
-(`research/cog-bytes-to-layer.md` cost table); a GitHub `ubuntu-latest`
-runner's egress is uncontrolled, so any CI assertion on wall-clock network
-time would flake by construction. The budget is a manual gate: measured on the
-reference machine (or any machine, with its numbers recorded), appended to the
-evidence log (§4). CI asserts the chain *works*; the reference machine asserts
-it is *fast*.
+**CI measures it, but does not gate the 2 s number.** The spike proved why a
+wall-clock assertion cannot live in CI: S3 COG fetches are TTFB-dominated and
+vary from 5 s to 98 s depending on egress
+(`research/cog-bytes-to-layer.md` cost table), and a GitHub `ubuntu-latest`
+runner's egress is uncontrolled, so an assertion on the number would flake by
+construction. The 2 s gate stays manual: measured on the reference machine (or
+any machine, with its numbers recorded), appended to the evidence log (§5). CI
+asserts the chain *works*; the reference machine asserts it is *fast*.
 
 **How to measure it.** `node scripts/measure-budget.mjs` (against `vp preview` of a build, or
 `APP_URL` pointing anywhere) runs the star chain like `tests/star-chain.spec.ts` and then splits the
@@ -124,6 +127,14 @@ click→first-frame interval in two: the wall clock of the S3 band range reads, 
 slow run is. The first measurement on the author's machine is in §5 — it is over budget, and the
 split shows the page's own share is under a second while the network delivered 0.42 Mbps against
 the 50 Mbps the gate assumes.
+
+**What CI does with it (#70).** The `budget` job in `.github/workflows/ci.yml` runs the same script
+on every PR with `--json` and uploads the measurement. It does **not** assert the 2 s number — the
+runner's egress is not the reference machine's, and an assertion on it would flake by construction.
+What it asserts is *no regression*: more than 20 % slower than the committed baseline
+(`budget/baseline.json`, seeded from the first `main` run; `budget/README.md` has the rules) fails
+the PR, and a runner that happens to be slow that day still passes if it is slow by less than that.
+The reference machine keeps owning "is it fast"; CI owns "did it get worse".
 
 **"Small data", numerically.** The spike pinned the size-independent fixed
 costs: worker→main transfer ≈ 0.14 s, `COGSource.open` header decode ≈ 0.55 s
@@ -144,6 +155,32 @@ fetches ≈ 1.0 s + decode/open ≈ 0.7 s + compute/encode < 0.1 s + transfer
 0.14 s + first paint ≈ 0.2 s ≈ **2.0 s**. Any ingredient growing past its cap
 (a bigger window, a third band, a multi-hundred-MB whole-file `load()`) takes
 the chain out of the budget's scope — that is what openEO (M3) is for.
+
+### 2b. The v1 commitments (#70)
+
+Measured on a **mid-range 4-core laptop** (current stable Chromium, ≥ 16 GB), on two network profiles:
+**broadband** (≥ 50 Mbps, RTT ≤ 50 ms to the S3 origin) and **throttled** (≈ 4 Mbps — a tethered phone or hotel
+Wi-Fi). Every row names its instrument; a row is a *commitment* only where the instrument can be run by CI.
+
+| # | budget | broadband | throttled | instrument | gated? |
+|---|---|---|---|---|---|
+| 1 | cold load → first usable editor | ≤ 2 s | ≤ 4 s | Playwright `load`→ready flag | manual (laptop/phone), CI records |
+| 2 | Run → layer, page-owned share | ≤ 1.5 s | ≤ 1.5 s | `scripts/measure-budget.mjs` (total minus S3 fetch wall clock) | **CI: > 20 % regression fails** |
+| 3 | worker cold start → `ready` | ≤ 1 s | ≤ 1 s | `worker-protocol` ready timestamp | manual, recorded |
+| 4 | interaction frame | ≤ 100 ms with 8 × 512 px layers | same | Playwright trace / devtools FPS | manual, recorded |
+| 5 | memory — soft line | warn at **1 GiB retained** | same | run ledger (#70), `memory` log line | CI (unit + smoke) |
+| 6 | memory — hard line | refuse at **1.5 GiB**, tab alive | same | run ledger, `QUOTA` before allocating | CI (unit) |
+| 7 | project quota | hard **200 MB** (`PROJECT_QUOTA_BYTES`); layer bytes cached only for derived/Artifact layers (#79) | same | `exportProject` / IndexedDB write size | CI (unit) |
+| 8 | phone view | tracked, not gated | — | manual, iPhone-class | not gated in v1 |
+
+Row 5/6 are enforced in the worker itself (docs/ctx-api.md §9): the ledger counts handles, COG bytes, tool output and
+layer payloads **together**, because ten allocations that are each fine can still kill the tab. The soft crossing
+warns once and names the five biggest holders (an evict-and-continue prompt); the hard crossing refuses before
+allocating. A genuine heap death keeps #71's explicit message, `worker ran out of memory — history preserved`.
+
+Row 2 is the only wall-clock number CI can own: the runner's egress is uncontrolled, so CI asserts *no regression*
+against `budget/baseline.json` (> 20 % fails) and the reference machine keeps owning "is it fast" (ADR-0012).
+The baseline must be seeded from a CI run — see `budget/README.md` for why a laptop's number is not comparable.
 
 ## 3. Manual checklist — plugin chain (M2)
 

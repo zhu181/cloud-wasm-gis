@@ -77,6 +77,7 @@ interface StacApi {
     collections?: string[];                 // default ["sentinel-2-c1-l2a"]
     limit?: number;                         // default 20, max 100
     query?: Record<string, unknown>;        // e.g. { "eo:cloud_cover": { lt: 20 } }
+    sortby?: { field: string; direction: "asc" | "desc" }[];   // catalogue ordering (#74)
     cursor?: string;
   }): Promise<ItemCollection>;
 
@@ -104,19 +105,22 @@ interface RasterApi {
     size?: number;                           // target longest edge in px; picks the overview
   }): Promise<RasterWindow>;
 
-  /** Whole-file fetch. Only when a script truly needs every band of every pixel (e.g. global stats). */
+  /** Whole-file fetch. Only when a script truly needs every band of every pixel (e.g. global stats).
+   *  With `window`/`level`, the whole file is still fetched (same cost, so the budget check is honest),
+   *  but only the requested window is decoded and re-encoded as a f64 COG (#75) — hand it straight to
+   *  `ctx.map.addLayer`. A load without window/level returns the file untouched. */
   load(item: StacItem, opts?: {
     asset?: string;                          // default "visual" | first raster asset
-    window?: BBox;                           // -> CogStream path
-    level?: number;                          // overview index; inferred from window size
-  }): Promise<CogBytes>;                     // today: whole-file `{ asset }` only
+    window?: BBox;                           // WGS84; decode + re-encode only this window
+    level?: number;                          // overview index; 0 = full resolution
+  }): Promise<CogBytes>;
 
   /** Open in-memory COG bytes as a band-readable handle. The parse is a synchronous
    *  kernel call, but the wasm module loads on first use, so the method is async
    *  (like writeCOG). The handle is disposed at run end unless the script disposes it. */
   open(bytes: CogBytes | ArrayBuffer): Promise<RasterHandle>;
 
-  readBand(handle: RasterHandle, band: number): Float64Array;      // [pinned] read_band_f64
+  readBand(handle: RasterHandle, band: number): Float64Array;      // [pinned] read_band_f64, nodata → NaN (#75)
 
   stats(handle: RasterHandle, band?: number): { min: number; max: number; mean: number; valid: number };
 
@@ -227,8 +231,10 @@ interface MapApi {
 **Status (M2 slice 3): both `addLayer` paths and `fit` are implemented.** `src/worker/runner/map.ts` prunes values into a
 PNG (`renderPng`) or wraps bytes as a `cog` payload; `src/map/render.ts` lazily loads `@deck.gl/mapbox` +
 `@developmentseed/deck.gl-geotiff` on the first COG layer (never in the first paint) and mounts one
-`MapboxOverlay` over MapLibre. `ctx.raster.load` exists only in its whole-file `{ asset }` form — its
-`window`/`level` variants need the CogStream path that `ctx.raster.window` already covers for reading.
+`MapboxOverlay` over MapLibre. `ctx.raster.load` is implemented in whole-file form and, since #75, with
+`window`/`level`: the whole asset is fetched, the requested window decoded, and the window re-encoded as a
+f64 COG for `ctx.map.addLayer` (range-read economics stay in `ctx.raster.window`). `readBand` normalizes
+nodata to `NaN`, so scripts never branch on a file's sentinel value.
 
 ## 4. `ctx.vector`
 
@@ -244,30 +250,35 @@ interface VectorApi {
 **Status: not in v1.** The shape is reserved for the vector-layer slice; `ctx.vector` is absent from the
 runtime and from `ctx.d.ts` until that lands, so no script can reach it today.
 
-## 5. `ctx.run` / `ctx.plugin` — a curated kernel surface and user WASI modules
+## 5. `ctx.run` / `ctx.plugin` — the kernel surface and user WASI modules
 
-The package publishes 1066 callable ids (1063 WASI-native). v1 exposes **five**. That is a decision, not a default: probing the shipped runner (`research/geolibre-tool-inventory.md`) showed that 421 of 428 raster-output tools make `--output` optional and return `{"exitCode":0, files:{}}` when it is omitted, that in-place tools (`inplace_add`, …) lose their result to the harvest filter at `tools.mjs:180`, and that argv grammar is per-tool and unvalidated. A generic surface over 1066 ids is 1066 ways to get a plausible-looking empty result.
+The package publishes 1066 callable ids (1063 WASI-native). #12 curated **five** for v1, because probing the shipped runner (`research/geolibre-tool-inventory.md`) showed that 421 of 428 raster-output tools make `--output` optional and return `{"exitCode":0, files:{}}` when it is omitted, that in-place tools (`inplace_add`, …) lose their result to the harvest filter at `tools.mjs:180`, and that argv grammar is per-tool and unvalidated. **#76 then opened the whole catalogue** through a thin adapter whose contract is the generated tool manifest (`src/worker/runner/tool-adapter.ts`, ADR-0020): strict params make "worked" and "produced nothing" distinguishable, per-run caps bound a runaway tool, and every item carries provenance. The five ids remain as sugar over the same adapter.
 
 ```ts
-/** The only ids v1 accepts. [pinned] per-tool flags come from the manifests. */
+/** The five curated ids (#12). Sugar: same adapter, but summaries answer without booting 23 MiB of wasm. */
 type V1ToolId =
   | "raster_calculator"        // band math incl. NDVI -> tiled Deflate f32 COG
   | "reproject_raster"         // resample/warp into the map CRS
   | "extract_cog_subset"       // range-subset a remote COG into a COG *file*
   | "clip_raster_to_polygon"   // AOI clip when the input is a polygon, not a bbox
-  | "raster_summary_stats";    // count/min/max/mean/stdev/sum, no output file needed
+  | "raster_summary_stats";    // count/min/max/mean/stdev/sum
 
 interface ToolResult {
-  exitCode: number;                          // [pinned] non-zero is NOT an exception
-  stdout: string[];                          // stdout and stderr share one array
+  exitCode: number;                          // [pinned] non-zero throws TOOL_FAILED
+  stdout: string[];                          // capped at 64 KiB, with a truncation line
   files: Record<string, ArrayBuffer>;
   item: StacItem;                            // every produced file, as assets
 }
 
 interface RunApi {
   listTools(): Promise<{ id: V1ToolId; summary: string }[]>;   // the allowlist, nothing more
-  /** CLI-style invocation over an in-memory /work. Rejects any id outside V1ToolId with UNSUPPORTED. */
-  tool(id: V1ToolId, opts?: { args?: string[]; input?: Record<string, ArrayBuffer> }): Promise<ToolResult>;
+  /** Runs one tool from the catalogue (all 1066 ids, #76). `params` is the tool's
+   *  manifest, strictly: an unknown key, an out-of-range enum value or a string
+   *  where the manifest says number is an error, never a coercion. Raster/vector
+   *  bytes go in as ArrayBuffer (placed under /work); a missing output is
+   *  injected (extension from the manifest's dataKind). A Tool can only touch
+   *  /work; outputs are capped at 50 files / 256 MiB per run. */
+  tool(id: string, params?: Record<string, unknown>): Promise<ToolResult>;
   /** NDVI as a tool, for parity with the JS path: expression over named bands. */
   rasterCalculator(q: {
     expression: string;                      // "('nir' - 'red') / ('nir' + 'red')"
@@ -278,7 +289,7 @@ interface RunApi {
 }
 ```
 
-`tool()` is an escape hatch inside the allowlist, not a general bridge. Opening the full suite is a later decision with its own ADR; a script that reaches for an id outside the five gets `UNSUPPORTED` at contract level rather than an empty `files` map at runtime.
+`tool()` is the catalogue bridge (#76), not a curated allowlist. Every id in the generated catalogue is reachable; a typo or an id that is not in the catalogue gets `UNSUPPORTED`, and a manifest-shaped mistake (an unknown param, an enum outside its options, a string where the manifest says number) gets `INVALID_INPUT` *before* the 23 MiB boot — a typo costs nothing.
 
 **Status (M2 slice 1): `ctx.run` is implemented; `ctx.plugin` is slice 2.** `src/worker/runner/kernel.ts` loads
 `geolibre-wasm` 1.9.0 lazily on the first `ctx.run` call — neither wasm is fetched before that, so the M1 page
@@ -287,15 +298,16 @@ weight and the 2 s budget are unchanged. Amendments this slice pinned in the cod
 - **Two error codes were missing from §9** and are now part of the union: `UNSUPPORTED` (an id outside
   `V1ToolId`) and `EMPTY_RESULT` (a tool that should have written a file wrote none). `ctx-api.md` §9, the d.ts
   and the worker protocol carry the same 13.
-- **The output-injection rule (§10.7) exempts `raster_summary_stats`**: it returns statistics on stdout and takes
-  no `--output`. Every other allowlisted id gets `--output=/work/<id>.tif` injected when the caller omits one, and
-  throws `EMPTY_RESULT` if the harvest is still empty.
+- **The output-injection rule (§10.7)**: a file-producing tool gets `--output=/work/<id><ext>` injected when the
+  caller omits one, where `<ext>` follows the manifest's output `dataKind` (raster/file → `.tif`, table → `.csv`,
+  json → `.json`, vector → `.geojson`, …), and the run throws `EMPTY_RESULT` if the harvest is still empty.
+  `raster_summary_stats` is file-producing too (its output is a report), so it is no longer exempt.
 - **`rasterCalculator`'s `epsg` / `transform` / `nodata` are accepted and ignored** (they are `@deprecated` in the
   d.ts): the kernel takes georeferencing from the input COGs and has no parameter to override it. Passing them
   logs a warning instead of silently dropping the caller's intent.
-- **Tool output is not memory-budgeted.** §9's `memoryBudget` counts `RasterHandle`s and `CogBytes`; bytes handed
+- **Tool output is not memory-budgeted by the kernel.** §9's `memoryBudget` counts `RasterHandle`s; bytes handed
   to the kernel live in its own linear memory, which exposes no cap. Tool output bytes count when they come back
-  as `files` (they are ordinary `ArrayBuffer`s).
+  as `files` (they are ordinary `ArrayBuffer`s), and `ctx.run.tool` caps one run at 50 files / 256 MiB.
 - **Provenance**: tool output is `processed_by: "local"` (it is our kernel, not a user's plugin), and each produced
   file is an asset with href `local://<runId>/<path>` — provenance, not a fetchable address. The bytes are in
   `files`.
@@ -401,8 +413,10 @@ as `Bearer oidc/CDSE/<token>` (a bare bearer is 403 on `/me`); both were pinned 
 another day, or before a reload — without touching `POST /jobs`. A `submit` also emits a structured log
 payload the shell stores (`{ kind: "openeo-job", job: { id, title, submittedAt } }`, the same side-channel
 `ctx.stac.search` uses for `stac-items`); the job id and title are not secret, the token is. The panel
-turns that into a generated script, never an automatic poll: a resume costs CDSE nothing until the user
-runs it, and `resumeScript` (the editor's "Load script") reuses the result chain from §6b.
+turns that into a generated script, never an automatic submit: a resume costs CDSE nothing until the user
+runs it, and `resumeScript` (the editor's "Load script") reuses the result chain from §6b. Since #80 the
+panel also shows the job's last observed status, read by the shell from `GET /jobs/{id}` within CDSE's limits
+(ADR-0015's amendment); that read is shell behaviour, not part of this API.
 
 Runtime rules: the token is never written to `localStorage`/`IndexedDB`/the URL; `connect` rejects a token whose `exp`
 is in the past before making a request; a 401/403 mid-job raises `CtxError` with `code: "OPONEO_AUTH"` and the UI
@@ -513,9 +527,20 @@ Mapping: range/`200` → `RANGE_UNSUPPORTED`; TIFF parse → `DECODE`; wasm trap
 storage refusal → `QUOTA`.
 
 **Memory.** No package exposes a cap (`geolibre-wasm` wasm has no declared maximum; wasm32 ceiling is 4 GiB),
-so the runner enforces a budget itself: `ctx.capabilities.memoryBudget` (default 512 MiB) counts live
-`RasterHandle`s and `CogBytes`. Exceeding it throws `CtxError("memory budget exceeded", { code: "QUOTA" })`
-*before* allocating. All handles are disposed at run end; a script may call `handle.dispose()` early.
+so the runner enforces budgets itself (#70), at two scopes:
+
+- **Per allocation** — `ctx.capabilities.memoryBudget` (default 512 MiB) caps one `RasterHandle`, so a single
+  oversized `open` is refused with `CtxError("memory budget exceeded", { code: "QUOTA" })` *before* allocating.
+- **Per run, total** — one ledger counts *everything the worker retains*: open `RasterHandle`s, COG bytes a script
+  holds, tool output `files`, and the layer payloads handed to the page (`ctx.map.addLayer` transfers them, but the
+  tab keeps them while the layer is on the map). **1 GiB is the soft line**: the first crossing logs one
+  `warn` (kind `memory`, with the total and the five biggest holders) and the run continues. **1.5 GiB is the hard
+  line**: the allocation is refused with `QUOTA` before it happens, naming the biggest holder so a script can
+  evict and continue. The run's peak goes into its console as a `memory-peak` log line.
+
+A real heap death (the browser OOM-killing the guest) still reports the #71 message
+`worker ran out of memory — history preserved` and the worker is replaced (§10 rule 6). All handles are disposed
+at run end; a script may call `handle.dispose()` early.
 
 ## 10. Runtime-enforced rules
 
@@ -525,9 +550,10 @@ so the runner enforces a budget itself: `ctx.capabilities.memoryBudget` (default
 4. Every package call is wrapped in `toCtxError`; no raw string escapes to the script.
 5. Every wasm handle is disposed at run end, cancelled or not.
 6. The worker is replaced (not reused) after a plugin trap, an OOM, or a `terminate()`.
-7. `ctx.run.tool` rejects any id outside `V1ToolId` with `UNSUPPORTED` (#12), and the runner injects an
-   explicit `--output=/work/<id>.tif` when the caller omitted it, then throws `EMPTY_RESULT` if the harvest
-   still yields no file — the silent-success mode of the raw runner is not reachable from scripts.
+7. `ctx.run.tool` rejects an id that is not in the catalogue with `UNSUPPORTED` (#76), and the runner injects an
+   explicit `--output=/work/<id><ext>` (extension from the manifest) when the caller omitted it, then throws
+   `EMPTY_RESULT` if the harvest still yields no file — the silent-success mode of the raw runner is not reachable
+   from scripts.
 
 ## 11. Open questions deferred to #11
 

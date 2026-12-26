@@ -117,6 +117,7 @@ describe("the three tools", () => {
       "run",
       "plugin",
       "openeo",
+      "tools",
     ]);
     expect(schema.properties.section.enum).toEqual([...CTX_SECTIONS]);
   });
@@ -354,13 +355,24 @@ describe("get_ctx_api", () => {
   test("every offered section slices to its own heading, not the whole doc", () => {
     // sliceCtxApi answers an unknown section with the whole doc, so a section
     // the doc renamed would still look served — assert the slice is a section.
+    // `tools` is not a heading in docs/ctx-api.md: it is the generated
+    // catalogue (#77), answered by catalogueSection, so it is checked separately.
     const all = sliceCtxApi();
     for (const section of CTX_SECTIONS) {
+      if (section === "tools") {
+        const slice = sliceCtxApi(section);
+        expect(slice, section).not.toBe(all);
+        expect(slice, section).toContain("1066 tools");
+        continue;
+      }
       const slice = sliceCtxApi(section);
       expect(slice, section).not.toBe(all);
       expect(slice.startsWith("## "), section).toBe(true);
       expect(slice, section).toContain(`ctx.${section}`);
     }
+    const tools = sliceCtxApi("tools", "slope");
+    expect(tools).toContain("slope");
+    expect(tools).not.toContain("Every id, by category"); // a search, not the listing
     // The raster section is why this list exists: writeCOG/open/readBand/stats
     // are script surface an agent must be able to find by section.
     const raster = sliceCtxApi("raster");

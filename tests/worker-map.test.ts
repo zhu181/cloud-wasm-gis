@@ -143,6 +143,49 @@ describe("ctx.map.addLayer round-trip (worker-protocol §2)", () => {
     expect(log?.type === "log" ? log.message : "").toContain("layer-1");
   });
 
+  it("counts the layer payload against the run's memory ledger (#70)", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    bus.handle({
+      type: "run",
+      runId: "r-mem",
+      code: `
+        await ctx.map.addLayer(
+          "NDVI",
+          { values: new Float64Array([0.1, 0.4, 0.6, 0.8]), width: 2, height: 2 },
+          { bbox: [5, 52, 5.1, 52.1], palette: "ndvi" },
+        );
+      `,
+    });
+
+    const deadline = Date.now() + 2000;
+    let layer = posted.find((msg) => msg.type === "layer");
+    while (layer === undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      layer = posted.find((msg) => msg.type === "layer");
+    }
+    if (layer?.type !== "layer") throw new Error("no layer message");
+    bus.handle({
+      type: "layerAdded",
+      runId: "r-mem",
+      layerRequestId: layer.layerRequestId,
+      layerId: "layer-1",
+    });
+    while (!posted.some((msg) => msg.type === "result") && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    // The payload was transferred to the page but the tab still holds it, so
+    // the run reports a non-zero peak with the payload's own byte count.
+    const peak = posted.find((msg) => msg.type === "log" && msg.message.startsWith("memory: peak"));
+    if (peak?.type !== "log") throw new Error("no memory-peak log line");
+    const data = peak.data as { kind: string; peak: number; hardLimit: number } | undefined;
+    expect(data?.kind).toBe("memory-peak");
+    expect(data?.peak).toBe(layer.payload.kind === "png" ? layer.payload.png.byteLength : -1);
+    expect(data?.peak).toBeGreaterThan(0);
+    expect(data?.hardLimit).toBe(1536 * 1024 * 1024);
+  });
+
   it("posts COG bytes as a cog payload, with no header parsing in the worker", async () => {
     const posted: FromWorker[] = [];
     const bus = createWorkerBus((msg) => posted.push(msg));

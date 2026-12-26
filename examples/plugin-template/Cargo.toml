@@ -1,0 +1,21 @@
+[package]
+name = "cwgp-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Starter template for a cloud-wasm-gis plugin (docs/plugin-authoring.md)"
+license = "MIT"
+
+[[bin]]
+name = "cwgp-plugin"
+path = "src/main.rs"
+
+# The template is self-contained on purpose: no `wasi` crate, no bindings —
+# `std` on wasm32-wasip1 already speaks the whole contract (argv, env, /work).
+# Every dependency a plugin adds is memory linked into the worker's tab.
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1
