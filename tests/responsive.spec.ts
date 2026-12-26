@@ -11,6 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 const WIDTHS = [
   { width: 375, height: 812, label: "phone" },
   { width: 768, height: 800, label: "tablet" },
+  { width: 1024, height: 600, label: "short laptop" },
   { width: 1024, height: 800, label: "laptop" },
   { width: 1440, height: 900, label: "desktop" },
 ] as const;
@@ -79,6 +80,34 @@ for (const { width, height, label } of WIDTHS) {
       const map = await box(page, '[data-testid="map"]');
       expect(map.y + map.height, `map sits below the viewport at ${width}px`).toBeLessThanOrEqual(
         height + 1,
+      );
+
+      // The map fitting is not the same thing as the page fitting: absolutely
+      // positioned `.sr-only` labels resolve against the initial containing
+      // block, so their static position inside the scrolled panel column used
+      // to stretch the document to ~2.4k px while the map still fit. Only the
+      // panel area scrolls on a wide screen.
+      expect(
+        page_.scrollHeight,
+        `the document scrolls as a whole at ${width}px`,
+      ).toBeLessThanOrEqual(page_.innerHeight + 1);
+
+      // A fixed 22rem editor is 352px at any window height, so on a short
+      // laptop it takes the whole left column and the panel area collapses to
+      // 0px — the panels are still in the DOM, just unreachable. The default
+      // height is capped at 45% of the viewport for exactly this case.
+      const editor = await box(page, "[data-testid='script-editor']");
+      expect(
+        editor.height,
+        `the editor exceeds 45% of the height at ${width}px`,
+      ).toBeLessThanOrEqual(height * 0.45 + 1);
+      const panels = await page.locator(".left-scroll").evaluate((element) => ({
+        height: element.getBoundingClientRect().height,
+        scroll: element.scrollHeight,
+      }));
+      expect(panels.height, `the panel area collapsed at ${width}px`).toBeGreaterThan(0);
+      expect(panels.scroll, `the panels do not scroll at ${width}px`).toBeGreaterThan(
+        panels.height,
       );
     }
   });
