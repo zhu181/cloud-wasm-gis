@@ -65,7 +65,11 @@ jobs:
             | tee deploy.log
           url="$(grep -oE 'https://[A-Za-z0-9.-]+workers\.dev' deploy.log | tail -1)"
           if [ -z "$url" ]; then
-            echo "::error::wrangler did not report a preview hostname."
+            # wrangler prints a `No active Preview URLs` block when the parent
+            # Worker's Preview URLs setting is off remotely: enable it once in
+            # Workers → cloud-wasm-gis → Settings → Subdomains → Preview URLs,
+            # then re-run the check.
+            echo "::error::wrangler did not report a preview hostname — see deploy.log above."
             exit 1
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
