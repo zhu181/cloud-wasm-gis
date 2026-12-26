@@ -343,5 +343,33 @@ for (const { width, height, label } of WIDTHS.filter((entry) => entry.width > BR
       .locator("[data-testid='script-editor']")
       .evaluate((element) => element.getBoundingClientRect().height);
     expect(editorHeight).toBeGreaterThan(16 * 16);
+
+    // Dragging the editor splitter to its maximum must not hand the whole
+    // column to the editor: on a short window the old 70vh ceiling exceeded the
+    // column's height minus the bar and rail, the panel area collapsed to 0px
+    // and the document grew again. The ceiling is measured from the column, so
+    // the panels keep a scroll region and the page keeps fitting.
+    const splitterBox = await editorSplitter.boundingBox();
+    expect(splitterBox).not.toBeNull();
+    const cx = (splitterBox?.x ?? 0) + (splitterBox?.width ?? 0) / 2;
+    const cy = (splitterBox?.y ?? 0) + (splitterBox?.height ?? 0) / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx, cy + height, { steps: 8 }); // drag the editor as tall as possible
+    await page.mouse.up();
+
+    const after = await page.locator(".left-scroll").evaluate((element) => ({
+      height: element.getBoundingClientRect().height,
+      scroll: element.scrollHeight,
+    }));
+    expect(after.height, `the drag collapsed the panels at ${width}px`).toBeGreaterThan(0);
+    expect(after.scroll, `the panels do not scroll after the drag at ${width}px`).toBeGreaterThan(
+      after.height,
+    );
+    const page_ = await metrics(page);
+    expect(
+      page_.scrollHeight,
+      `the drag re-created the page scroll at ${width}px`,
+    ).toBeLessThanOrEqual(page_.innerHeight + 1);
   });
 }

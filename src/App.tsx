@@ -1180,16 +1180,28 @@ export default function App() {
             orientation="horizontal"
             label="Resize the script editor"
             testId="splitter-editor"
-            onDelta={(delta) =>
+            onDelta={(delta) => {
+              const left = leftRef.current;
+              // The editor's ceiling is the column's real height minus the
+              // fixed chrome (splitter, bar, rail) minus a panel floor — a
+              // measured number, not 70vh, which ignores the chrome and lets a
+              // short window collapse the panel area to 0px.
+              const chrome = left
+                ? [
+                    ...left.querySelectorAll<HTMLElement>(
+                      ".splitter-horizontal, .run-bar, .run-rail",
+                    ),
+                  ].reduce((sum, element) => sum + element.offsetHeight, 0)
+                : 0;
+              const available = (left?.clientHeight ?? window.innerHeight) - chrome;
               setEditorHeight((current) =>
                 clampEditorHeight(
-                  (current ??
-                    leftRef.current?.querySelector<HTMLElement>(".editor")?.offsetHeight ??
-                    352) + delta,
-                  window.innerHeight,
+                  (current ?? left?.querySelector<HTMLElement>(".editor")?.offsetHeight ?? 352) +
+                    delta,
+                  available,
                 ),
-              )
-            }
+              );
+            }}
           />
           <RunBar
             running={running}
