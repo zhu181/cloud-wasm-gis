@@ -22,7 +22,13 @@ gate CI enforces — not an aspiration.
   `BACKEND` service binding and rate limiter; they do **not** inherit the custom-domain route, so a
   preview is never reachable at the public hostname. They also share the production rate-limit
   namespace (there is no separate namespace for previews), so a runaway PR is bounded by the same
-  600/min as the public site (`tests/deploy.test.ts` pins the job shape).
+  600/min as the public site. **One-time setup:** the Worker's Preview URLs setting
+  (Subdomain section, the `previews_enabled` flag) is still off remotely, and wrangler only
+  flips it as part of `wrangler deploy` — which from this branch would publish the PR's code
+  to production, so it must be enabled once in the dashboard: Workers → `cloud-wasm-gis` →
+  Settings → Subdomain → Preview URLs. Until then `wrangler preview` creates the deployment
+  but it has no active URL, and the workflow's hostname grep fails with a hint pointing here
+  (`tests/deploy.test.ts` pins the job shape).
 - **Rollback is redeployment, not surgery.** Every build is immutable and identified by its commit.
   Rolling back means re-running `deploy.yml` on the previous commit; there is no in-place edit of a
   live deployment, and no database to un-migrate.
