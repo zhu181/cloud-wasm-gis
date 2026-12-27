@@ -25,7 +25,21 @@ export function compileScript(code: string): CompiledScript {
     (name) =>
       `const ${name} = function () { throw new Error("${name} is not available in ctx scripts (ctx-api §8): use ctx instead"); };`,
   ).join("\n");
+  // console.* is forwarded to ctx.log with a "script:" prefix so script output
+  // is observable through run_script logs without breaking the normal return path.
+  const consoleStub = [
+    "const console = {",
+    '  log: (...args) => ctx.log.info("script: " + args.map(String).join(" ")),',
+    '  info: (...args) => ctx.log.info("script: " + args.map(String).join(" ")),',
+    '  warn: (...args) => ctx.log.warn("script: " + args.map(String).join(" ")),',
+    '  error: (...args) => ctx.log.error("script: " + args.map(String).join(" ")),',
+    '  debug: (...args) => ctx.log.debug("script: " + args.map(String).join(" ")),',
+    "};",
+  ].join("\n");
   // eslint-disable-next-line @typescript-eslint/no-implied-eval -- the sandbox itself (ADR-0006): user code runs through new Function with DOM/network globals shadowed; not a security boundary.
-  const factory = new Function("ctx", `${stubs}\nreturn (async () => {\n${code}\n})();`);
+  const factory = new Function(
+    "ctx",
+    `${stubs}\n${consoleStub}\nreturn (async () => {\n${code}\n})();`,
+  );
   return factory as CompiledScript;
 }

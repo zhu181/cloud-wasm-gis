@@ -72,6 +72,46 @@ export function searchCatalogue(
   };
 }
 
+/** Edit-distance (Levenshtein) between two strings. */
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  let prev = new Array<number>(n + 1);
+  let cur = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    [prev, cur] = [cur, prev];
+  }
+  return prev[n];
+}
+
+/** When a query matches nothing, return up to `limit` catalogue entries whose
+ *  id is closest by edit distance (within a loose threshold). Turns a dead end
+ *  into "did you mean X/Y/Z?" so the caller can tell whether the catalogue is
+ *  empty or the keyword is just wrong (works across languages/aliases too). */
+export function closestMatches(
+  query: string,
+  entries: CatalogueEntry[],
+  limit = 3,
+): CatalogueEntry[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return [];
+  const threshold = Math.max(2, needle.length);
+  const scored = entries.map((entry) => ({
+    entry,
+    dist: levenshtein(needle, entry.id.toLowerCase()),
+  }));
+  scored.sort((x, y) => x.dist - y.dist || x.entry.id.localeCompare(y.entry.id));
+  return scored
+    .filter((x) => x.dist <= threshold)
+    .slice(0, limit)
+    .map((x) => x.entry);
+}
+
 const SAFETY = [
   "A Tool can only touch /work (pass raster/vector bytes as ArrayBuffer, or a /work path, or an http(s) URL).",
   "Outputs are capped: 50 files and 256 MiB per run, stdout at 64 KiB with a truncation line.",
@@ -105,7 +145,14 @@ ${SAFETY.map((line) => `- ${line}`).join("\n")}
   }
   const hit = searchCatalogue(query ?? "", category);
   if (hit.total === 0) {
-    return `${header}\nno tool matches "${query ?? ""}"${category !== undefined ? ` in ${category}` : ""}. Categories: ${catalogueCategories().join(", ")}`;
+    const scoped =
+      category === undefined
+        ? TOOL_CATALOGUE
+        : TOOL_CATALOGUE.filter((e) => e.category === category);
+    const hint = closestMatches(query ?? "", scoped, 3);
+    const closest =
+      hint.length > 0 ? `\n\nClosest matches: ${hint.map((e) => e.id).join(", ")}` : "";
+    return `${header}\nno tool matches "${query ?? ""}"${category !== undefined ? ` in ${category}` : ""}. Categories: ${catalogueCategories().join(", ")}${closest}`;
   }
   const more =
     hit.shown < hit.total ? `\n\n(${hit.total - hit.shown} more match; narrow the query)` : "";

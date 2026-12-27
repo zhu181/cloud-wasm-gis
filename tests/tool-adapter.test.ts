@@ -198,6 +198,13 @@ describe("the catalogue's consumers", () => {
     expect(catalogueSection("zzz-nothing-matches")).toContain("no tool matches");
   });
 
+  it("suggests closest candidates when a tool query matches nothing", () => {
+    const out = catalogueSection("slpo");
+    expect(out).toContain('no tool matches "slpo"');
+    expect(out).toContain("Closest matches:");
+    expect(out).toContain("slope");
+  });
+
   it("inserts a skeleton whose required params the adapter accepts", () => {
     const entry: CatalogueEntry = catalogueEntry("reproject_raster")!;
     const skeleton = callSkeleton(entry);

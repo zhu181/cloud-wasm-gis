@@ -271,6 +271,11 @@ async function windowFromTiff(
     width,
     height,
     transform,
+    /** Ground sample distance of the returned pixels, in the raster's CRS units
+     *  (degrees for a geographic CRS). Derived from `transform[1]`: the actual
+     *  resolution of `values`, which may be coarser than the `size` requested
+     *  when `window()` fell back to an overview level. */
+    pixelSize: Math.abs(transform[1] ?? 0),
     bbox: windowBbox4326(transform, width, height, crs),
     epsg: crs?.epsg,
     nodata: raster.nodata === null ? undefined : raster.nodata,
@@ -379,6 +384,11 @@ async function windowFromPlainTiff(
       width,
       height,
       transform: winTransform,
+      /** Ground sample distance of the returned pixels, in the raster's CRS units
+       *  (degrees for a geographic CRS). Derived from `winTransform[1]`: the
+       *  actual resolution of `values`, which may be coarser than the `size`
+       *  requested when `window()` fell back to an overview level. */
+      pixelSize: Math.abs(winTransform[1] ?? 0),
       bbox: windowBbox4326(winTransform, width, height, crs),
       epsg: crs?.epsg,
       nodata: reader.nodata,
