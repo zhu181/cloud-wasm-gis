@@ -200,7 +200,7 @@ describe("the catalogue's consumers", () => {
 
   it("suggests closest candidates when a tool query matches nothing", () => {
     const out = catalogueSection("slpo");
-    expect(out).toContain("no tool matches \"slpo\"");
+    expect(out).toContain('no tool matches "slpo"');
     expect(out).toContain("Closest matches:");
     expect(out).toContain("slope");
   });
