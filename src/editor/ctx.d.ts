@@ -68,6 +68,11 @@ interface RasterWindow {
   width: number;
   height: number;
   transform: Float64Array; // [x0, pxW, skewX, y0, skewY, -pxH] — the window's geotransform
+  /** Ground sample distance of the returned pixels, in the raster's CRS units
+   *  (degrees for a geographic CRS). Derived from `transform[1]`: it is the
+   *  actual resolution of `values`, which may be coarser than the `size`
+   *  requested when `window()` fell back to an overview level. */
+  pixelSize: number;
   bbox: BBox; // WGS84 envelope actually covered (after clamping to the image)
   epsg: number | undefined;
   nodata: number | undefined;

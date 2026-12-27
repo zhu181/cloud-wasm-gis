@@ -60,7 +60,12 @@ interface RasterHandle {                    // wraps GeoTiffReader; owns wasm me
 interface RasterWindow {
   values: Float64Array;                     // row-major, width*height
   width: number; height: number;
-  transform: Float64Array;                  // geotransform of the window
+  transform: Float64Array;                  // geotransform of the window — [x0, pxW, 0, y0, 0, -pxH]
+  /** Ground sample distance of the returned pixels, in the raster's CRS units
+   *  (degrees for a geographic CRS). Derived from `transform[1]`: the actual
+   *  resolution of `values`, which may be coarser than the `size` requested
+   *  when `window()` fell back to an overview level. */
+  pixelSize: number;
   bbox: BBox;                               // WGS84 envelope actually covered (after clamping)
   epsg: number | undefined;
   nodata: number | undefined;
@@ -93,6 +98,25 @@ return the asset URL a raster read should use — signing is catalogue-specific 
 15–45 min) and must never be a script's job. Neither is implemented today: `ctx.raster.window(item)` resolves
 the asset itself, so a script never needs the URL, and `search()` is how an item is found.
 
+**Minimal return** (`ctx.stac.search({bbox: [116, 39, 117, 40]})`):
+```json
+{
+  "type": "FeatureCollection",
+  "items": [
+    {
+      "id": "S2B_MSIL2A_20260115T103000",
+      "bbox": [116.2, 39.8, 116.5, 40.1],
+      "properties": { "datetime": "2026-01-15T10:30:00Z" }
+    }
+  ],
+  "matched": 23,
+  "next": "eyJjc3J... "
+}
+```
+`items` holds `StacItem[]` (each with `id`, `properties.datetime`, `bbox` …). `search()` always returns `items`
+(possibly empty) — it is never `undefined`. `matched` is the server-side total when known; `next` is an opaque
+cursor to pass back as `cursor` for the next page.
+
 ## 3. `ctx.raster` — COG reading
 
 ```ts
@@ -101,8 +125,11 @@ interface RasterApi {
   window(source: StacItem | CogBytes | ArrayBuffer, q: {
     asset?: string;                          // item path only; default "visual" | first raster asset
     bbox?: BBox;                             // WGS84; reprojected to the raster CRS internally
-    level?: number;                          // overview index; inferred from window size
-    size?: number;                           // target longest edge in px; picks the overview
+    level?: number;                          // overview index; inferred from `size` when omitted; `level`
+                                             // wins over `size` when both are given
+    size?: number;                           // target longest edge in px (default 1024); picks the coarsest
+                                             // overview whose longest edge still covers the target. Use
+                                             // `window.pixelSize` to tell whether `size` was met or degraded.
   }): Promise<RasterWindow>;
 
   /** Whole-file fetch. Only when a script truly needs every band of every pixel (e.g. global stats).
@@ -143,6 +170,12 @@ interface RasterApi {
 }
 ```
 
+**Choosing `window()` vs `ctx.run`** — `window()` plus hand math is the low-level path: you request a bbox/`size`
+and get raw pixels back, which you index yourself. `ctx.run(id, …)` (§5) is the high-level pipeline: a prebuilt
+toolchain that returns a STAC item + map layer directly. Prefer `ctx.run` when a pipeline exists for your analysis;
+drop to `window()` when you need a custom computation or a resolution no `run` exposes. The full tool list is
+`get_ctx_api("tools")` (1066 entries); `ctx.stac.search` (§2) is how you find the item to read.
+
 Rules the implementation must honour:
 
 - `window()` is the default read path and **does the network itself**: item → `asset()`-signed URL → header probe
@@ -159,6 +192,9 @@ Rules the implementation must honour:
 - `readBand` is blocking: it returns a plain `Float64Array` copy that survives the handle. It refuses a
   disposed handle and an out-of-range band (`INVALID_INPUT`), and a band bigger than the memory budget is
   `QUOTA`.
+- `window()` keeps the raster's raw `nodata` values and reports them in `window.nodata` (an L2A sentinel `0`
+  means "no valid observation", not zero reflectance); it does **not** remap nodata to `NaN`. Use `readBand`
+  when you need nodata → `NaN`, or map `window().nodata` onto `NaN` yourself before computing indices.
 - `stats` skips `NaN` and the raster's `nodata` value and counts only valid pixels; a band with none is
   `INVALID_INPUT`, never a `NaN` range dressed up as numbers.
 - `writeCOG` encodes through the pinned `CogBuilder` (tiled, with overviews and GDAL ghost metadata), so its
