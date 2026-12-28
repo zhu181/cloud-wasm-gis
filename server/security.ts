@@ -77,11 +77,18 @@ export function contentSecurityPolicy(backendOrigin?: string | null): string {
     // `'wasm-unsafe-eval'` only — the main thread compiles wasm, and cannot eval.
     `script-src ${SELF} 'wasm-unsafe-eval'`,
     `style-src ${SELF} 'unsafe-inline'`,
-    `img-src ${SELF} blob: data: ${BASEMAP_ORIGINS.join(" ")}`,
+    // Scene thumbnails (LayerPanel) are `<img src>` straight from the data
+    // origins, so img-src carries them as well as the basemaps.
+    `img-src ${SELF} blob: data: ${[...BASEMAP_ORIGINS, ...DATA_ORIGINS].join(" ")}`,
     `font-src ${SELF} data:`,
     // Basemap tiles are also fetched through `connect-src` on some MapLibre
     // paths (the worker-backed raster source), so both lists carry them.
-    `connect-src ${[...connect, ...BASEMAP_ORIGINS].join(" ")}`,
+    // `blob:` is load-bearing: MapLibre's image source (ctx.map PNG layers)
+    // fetches its blob: URL through XHR, which is checked against connect-src
+    // — without it the layer is listed as visible and nothing draws. Verified
+    // in Chromium: "Fetch API cannot load blob:… Refused to connect because it
+    // violates the document's Content Security Policy."
+    `connect-src ${[...connect, ...BASEMAP_ORIGINS, "blob:", "data:"].join(" ")}`,
     "worker-src 'self' blob:",
     "child-src 'self' blob:",
     "manifest-src 'self'",

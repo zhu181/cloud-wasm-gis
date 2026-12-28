@@ -139,6 +139,19 @@ describe("security headers (#72)", () => {
     expect(csp).toContain("https://openeo.dataspace.copernicus.eu");
     expect(csp).toContain("worker-src 'self' blob:");
     expect(csp).toContain("img-src 'self' blob: data:");
+    // Scene thumbnails come straight from the data origins (LayerPanel <img>).
+    expect(csp).toMatch(/img-src [^;]*https:\/\/sentinel-cogs\.s3\.us-west-2\.amazonaws\.com/);
+  });
+
+  it("lets MapLibre's image source fetch ctx.map PNG layers from blob: URLs", async () => {
+    // Regression: ctx.map.addLayer renders a PNG blob: and MapLibre's image
+    // source fetches it through XHR, which connect-src governs. With blob:
+    // missing from connect-src the layer was listed visible and drew nothing
+    // under the production CSP (dev had no CSP, so it looked fine there).
+    const response = await worker.fetch(request("/"), env());
+    const csp = response.headers.get("Content-Security-Policy") ?? "";
+    const connectSrc = csp.split(";").find((part) => part.trim().startsWith("connect-src ")) ?? "";
+    expect(connectSrc.split(/\s+/)).toContain("blob:");
   });
 
   it("adds a cross-origin dev backend to connect-src when configured", async () => {

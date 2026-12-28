@@ -73,6 +73,40 @@ test("the page loads and runs under the served Content-Security-Policy", async (
   expect(consoleErrors).toEqual([]);
 });
 
+// MapLibre's image source (ctx.map PNG layers) fetches the blob: URL through
+// XHR, which connect-src governs — not img-src. With blob: missing from
+// connect-src the layer was listed visible and drew nothing under the served
+// policy (the dev server sends no CSP, so it only showed in production).
+test("a ctx.map PNG blob layer can be fetched under the served policy", async ({ page }) => {
+  const cspRefusals: string[] = [];
+  page.on("console", (message) => {
+    if (/Content Security Policy|Refused to (?:load|connect|execute)/i.test(message.text())) {
+      cspRefusals.push(message.text());
+    }
+  });
+
+  await page.goto("/");
+
+  const result = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 2;
+    canvas.height = 2;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("canvas.toBlob returned null");
+    const url = URL.createObjectURL(blob);
+    try {
+      const response = await fetch(url);
+      return { ok: response.ok, bytes: (await response.arrayBuffer()).byteLength };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+
+  expect(result.ok).toBe(true);
+  expect(result.bytes).toBeGreaterThan(0);
+  expect(cspRefusals, cspRefusals.join("\n")).toEqual([]);
+});
+
 // The worker script is the one document allowed to eval (ADR-0006, verified in
 // Chromium: a module worker inherits the document policy and its own header
 // overrides it). If the strict policy ever started applying to the worker
