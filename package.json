@@ -32,7 +32,8 @@
     "postinstall": "node scripts/vendor-wasm.mjs",
     "precheck": "node scripts/vendor-wasm.mjs && node scripts/generate-tool-catalogue.mjs && node scripts/generate-examples.mjs",
     "check:docs": "node scripts/check-docs.mjs",
-    "examples": "node scripts/generate-examples.mjs --force"
+    "examples": "node scripts/generate-examples.mjs --force",
+    "hooks:install": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2",

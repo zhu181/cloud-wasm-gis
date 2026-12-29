@@ -4,9 +4,12 @@ import { defineConfig, devices } from "@playwright/test";
 // all agree on the path.
 const BASE_PATH = "/";
 
-// Locally the smoke test runs against `vp dev` (fast reload). In CI it runs against `vp preview`
-// after a build, so the test exercises the artifact that actually ships to Cloudflare.
-const PORT = process.env.CI ? 4173 : 5173;
+// The suite runs against `vp preview` after a build, so it exercises the artifact
+// that actually ships to Cloudflare — dev has no CSP, so a production-only
+// CSP/connect-src failure was invisible locally (commit fed6864). Set
+// PLAYWRIGHT_DEV=1 to run against `vp dev` instead (fast reload, no CSP).
+const DEV = process.env.PLAYWRIGHT_DEV === "1";
+const PORT = DEV ? 5173 : 4173;
 const APP_URL = `http://localhost:${PORT}${BASE_PATH}`;
 
 // Optional egress proxy (HTTPS_PROXY=http://127.0.0.1:40000), for machines
@@ -28,9 +31,9 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: process.env.CI
-      ? `npm run preview -- --port ${PORT} --strictPort`
-      : `npm run dev -- --port ${PORT} --strictPort`,
+    command: DEV
+      ? `npm run dev -- --port ${PORT} --strictPort`
+      : `npm run preview -- --port ${PORT} --strictPort`,
     url: APP_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
