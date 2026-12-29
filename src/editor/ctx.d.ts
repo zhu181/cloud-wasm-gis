@@ -183,9 +183,10 @@ interface RasterApi {
     nodata?: number;
     compression?: "deflate" | "lzw" | "none"; // default "deflate"
     /** Sample type. "f64" (default) is lossless — for export and `window()`
-     *  round-trips. deck.gl draws unsigned-integer samples only, so a COG
-     *  meant for `ctx.map.addLayer` uses "u8"/"u16", whose `values` must be
-     *  whole numbers in 0..255 / 0..65535 (quantize first). */
+     *  round-trips. The COG render pipeline (docs/adr/0021) draws every
+     *  sample format, but only u8/u16 upload as normalized textures; f64
+     *  re-uploads as 32-bit floats (sampler2D cannot read uint textures).
+     *  "u8"/"u16" `values` must be whole numbers in 0..255 / 0..65535. */
     dtype?: "f64" | "u8" | "u16";
   }): Promise<ArrayBuffer>;
 }
@@ -219,7 +220,10 @@ interface MapApi {
   ): Promise<string>;
   /** Draws COG bytes on the GPU (deck.gl): e.g. `ctx.raster.writeCOG(...)` or a
    *  file from `ctx.plugin.run(...).files`. The file is placed by its own
-   *  georeferencing; it must be a real COG (tiled, with GeoTIFF tags). */
+   *  georeferencing; it must be a real COG (tiled, with GeoTIFF tags).
+   *  Pass `min`/`max` to stretch the display range and `nodata` to make those
+   *  pixels transparent (docs/ctx-api.md §3b); omitted fields fall back to
+   *  the file's own nodata tag and a float-identity ramp. */
   addLayer(
     name: string,
     cog: ArrayBuffer,
@@ -227,6 +231,9 @@ interface MapApi {
       bbox?: BBox; // provenance only; does not place the layer
       opacity?: number; // 0..1, default 1
       item?: StacItem; // provenance; pass the plugin/tool item to keep its processed_by
+      min?: number; // display-range stretch, docs/adr/0021
+      max?: number;
+      nodata?: number; // default: the file's nodata tag, else none
     },
   ): Promise<string>;
   /** Fits the map to a WGS84 box — the script's own output, or the AOI it read.
