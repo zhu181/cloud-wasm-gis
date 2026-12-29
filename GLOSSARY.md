@@ -74,14 +74,14 @@ _Avoid_: tif, GeoTIFF (when the layout matters)
 
 **COG render pipeline**:
 The app's own per-COG shader chain (ADR-0021): tile upload by sample format (unorm for u8/u16, raw `r32float`
-for everything else), then alpha → nodata → explicit `{min, max}` stretch → GDAL mask → photometric conversion.
+for everything else), then alpha → nodata → stretch (`{min, max}` explicit → stored band-1 statistics → identity) → GDAL mask → photometric conversion.
 It replaces deck.gl's sample-format inference, which drew only unsigned integers.
 _Avoid_: renderer, shader, colour map (a palette is one module, not the pipeline)
 
 **Stretch**:
 The explicit display range a script passes to `ctx.map.addLayer` as `{min, max, nodata}` — applied by the COG
-render pipeline (the PNG branch honours the same `min`/`max`). Omitted fields fall back to the file's nodata tag
-and an identity ramp.
+render pipeline (the PNG branch honours the same `min`/`max`). The COG fallback chain is explicit `{min, max}` →
+the file's stored band-1 statistics (GDALMetadata) → identity; omitted `nodata` falls back to the file's nodata tag.
 _Avoid_: normalise, contrast, rescale (that is the shader module, not the option)
 
 **Thin backend**:

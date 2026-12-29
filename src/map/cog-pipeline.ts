@@ -37,14 +37,7 @@ import {
   type RasterTypedArray,
 } from "@developmentseed/geotiff";
 import type { Device, Texture, TextureFormat } from "@luma.gl/core";
-
-/** Explicit display range/nodata a script may pass to `ctx.map.addLayer` for
- *  COG bytes (docs/ctx-api.md §3b). Omitted fields leave the default alone. */
-export interface CogStretch {
-  min?: number;
-  max?: number;
-  nodata?: number;
-}
+import type { CogStretch } from "../worker/protocol.ts";
 
 /** The tag subset the pipeline reads — structural, so tests can fake a file.
  *  A real GeoTIFF's CachedPrimaryImageTags satisfies this. */
@@ -79,6 +72,8 @@ export interface CogTileData {
   byteLength: number;
   texture: Texture;
   mask?: Texture;
+  /** Shared palette lookup texture, attached only for palette sources. */
+  colormapTexture?: Texture;
 }
 
 /** The tile source the pipeline fetches through — either the full image or
@@ -97,10 +92,6 @@ function isFloatPath(tags: CogTags): boolean {
   );
 }
 
-/** Build the shader chain for one COG source. Order matters and follows the
- *  library's own inference (render-pipeline.js): texture → alpha → nodata →
- *  stretch → mask → photometric conversion. */
-
 /** An unresolved pipeline step: props may be functions of the tile data, the
  *  way deck.gl-geotiff's own inference resolves per-tile props at runtime.
  *  The public RasterModule type only allows concrete values, so the functions
@@ -110,6 +101,9 @@ type CogModuleStep = {
   props?: Record<string, unknown>;
 };
 
+/** Build the shader chain for one COG source. Order matters and follows the
+ *  library's own inference (render-pipeline.js): texture → alpha → nodata →
+ *  stretch → mask → photometric conversion. */
 export function buildCogModules(
   source: CogPipelineSource,
   stretch?: CogStretch,
@@ -223,7 +217,7 @@ function photometricModule(source: CogPipelineSource, float: boolean): CogModule
       }
       return {
         module: Colormap,
-        props: { colormapTexture: (data: { colormapTexture?: Texture }) => data.colormapTexture },
+        props: { colormapTexture: (data: CogTileData) => data.colormapTexture },
       };
     }
     case Photometric.Separated:
@@ -377,7 +371,7 @@ export function createCogTilePipeline(
       texture,
       ...(mask !== undefined ? { mask } : {}),
       ...(palette ? { colormapTexture: colormapTexture! } : {}),
-    } as CogTileData;
+    };
   };
 
   const renderTile = (data: CogTileData | null): { renderPipeline: RasterModule[] } | null => {
@@ -480,5 +474,5 @@ function resolveModuleProps<T extends object>(m: CogModuleStep, data: T): Raster
     const newValue = typeof value === "function" ? value(data) : value;
     if (newValue !== undefined) resolved[key] = newValue;
   }
-  return { module, props: resolved as never };
+  return { module, props: resolved as RasterModule["props"] };
 }
