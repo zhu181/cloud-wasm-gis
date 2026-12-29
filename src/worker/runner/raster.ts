@@ -410,9 +410,14 @@ const CDSE_API_HOST = "openeo.dataspace.copernicus.eu";
  * backend is configured and the asset host is CORS-closed — that backend's
  * byte proxy. Without a backend nothing changes, so a backend-less deploy
  * keeps failing on those assets exactly as documented, never silently
- * half-working.
+ * half-working. `corsClosedHosts` lists the CORS-closed host suffixes and
+ * defaults to CDSE's; the openEO API host stays direct regardless.
  */
-export function assetUrl(href: string, backendUrl: string | null | undefined): string {
+export function assetUrl(
+  href: string,
+  backendUrl: string | null | undefined,
+  corsClosedHosts: readonly string[] = [CDSE_S3_HOST_SUFFIX],
+): string {
   // `null`/`undefined` mean no backend; the empty string is the same-origin
   // backend (`/api/fetch`), which a truthiness check would silently lose.
   if (backendUrl === null || backendUrl === undefined) return href;
@@ -422,7 +427,8 @@ export function assetUrl(href: string, backendUrl: string | null | undefined): s
   } catch {
     return href; // not a URL we can reason about: leave the error to fetch
   }
-  const corsClosed = host.endsWith(CDSE_S3_HOST_SUFFIX) && host !== CDSE_API_HOST;
+  const corsClosed =
+    host !== CDSE_API_HOST && corsClosedHosts.some((suffix) => host.endsWith(suffix));
   if (!corsClosed) return href;
   return `${backendUrl}/api/fetch?url=${encodeURIComponent(href)}`;
 }

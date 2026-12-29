@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { collectErrors } from "./helpers/console.ts";
+import { assertLayerPaints, projectBbox } from "./helpers/render.ts";
 import { setScript } from "./helpers/script.ts";
 
 /**
@@ -49,7 +50,11 @@ test("ctx.raster.load → ctx.map.addLayer(cog) paints a deck.gl layer", async (
       'const cog = await ctx.raster.load(scene, { asset: "scl" }); ' +
       'ctx.log.info("bytes " + cog.bytes); ' +
       'const id = await ctx.map.addLayer("SCL", cog.data); ' +
-      'ctx.log.info("layer " + id);',
+      'ctx.log.info("layer " + id); ' +
+      // Fit the scene's own footprint so the COG fills the viewport; the
+      // rendered-pixel check below projects this bbox onto the screenshot.
+      'ctx.log.info("bbox " + JSON.stringify(scene.bbox)); ' +
+      "await ctx.map.fit(scene.bbox);",
   );
   await page.getByTestId("run-button").click();
 
@@ -87,6 +92,21 @@ test("ctx.raster.load → ctx.map.addLayer(cog) paints a deck.gl layer", async (
   expect(logs).toContain("layer ");
   await expect(page.getByTestId("run-error")).toHaveCount(0);
   expect(errors).toEqual([]);
+
+  // The layer must actually paint, not just be listed (retro finding #1):
+  // canvas count, the deck tree and the row all passed while the SCL layer
+  // drew near-black — twice. 801eeb1 made the layer draw; this guards the
+  // regression class itself, so a layer that stops painting fails here.
+  const bbox = JSON.parse(/bbox (\[[^\]]*\])/.exec(logs)?.[1] ?? "[]") as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  expect(bbox).toHaveLength(4);
+  await assertLayerPaints(page, await projectBbox(page, bbox), () =>
+    cogRow.getByTestId("toggle-layer").click(),
+  );
 });
 
 test("row controls: hide, opacity and rank on the COG and PNG tiers", async ({ page }) => {

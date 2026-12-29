@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Download, type Page } from "@playwright/test";
 import { collectErrors } from "./helpers/console.ts";
 import { COG_BASE64 } from "./helpers/cog.ts";
+import { assertLayerPaints, projectBbox } from "./helpers/render.ts";
 
 /**
  * Issue #36: artifacts are the layers' own bytes (ADR-0019).
@@ -213,7 +214,9 @@ test.describe("artifacts", () => {
       `const bin = atob("${COG_BASE64}");\n` +
       "const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));\n" +
       'await ctx.map.addLayer("SCL", bytes.slice().buffer, { bbox: [-1, -1, 1, 1] });\n' +
-      'await ctx.map.addLayer("SCL", bytes.slice().buffer, { bbox: [-1, -1, 1, 1] });';
+      'await ctx.map.addLayer("SCL", bytes.slice().buffer, { bbox: [-1, -1, 1, 1] });\n' +
+      // The fixture COG is georeferenced to the Netherlands, so fit it to see it.
+      "await ctx.map.fit([4, 51.98, 4.02, 52]);";
     const run = await callTool(page, "run_script", { script });
     expect(run.status).toBe("ok");
     const cogs = run.artifacts?.filter((artifact) => artifact.kind === "cog") ?? [];
@@ -243,8 +246,14 @@ test.describe("artifacts", () => {
     expect(exported[0]).toMatch(new RegExp(`^exported scl-${runId.slice(0, 8)}\\.tif, \\d`));
     expect(exported[1]).toMatch(new RegExp(`^exported scl-${runId.slice(0, 8)}-2\\.tif, \\d`));
     // The custom COG render pipeline (docs/adr/0021) draws every sample
-    // format, so the layers paint without console errors.
+    // format, so the layers paint without console errors. Two same-name
+    // layers are stacked, so hide both rows for the basemap-only reference.
     expect(errors).toEqual([]);
+    await assertLayerPaints(page, await projectBbox(page, [4, 51.98, 4.02, 52]), async () => {
+      for (let index = 0; index < 2; index++) {
+        await rows.nth(index).getByTestId("toggle-layer").click();
+      }
+    });
   });
 
   test("Scenes exports the pinned ItemCollection, and a layer exports its Item", async ({

@@ -61,6 +61,15 @@ describe("assetUrl", () => {
   it("leaves an unparsable href untouched", () => {
     expect(assetUrl("not a url", BACKEND)).toBe("not a url");
   });
+
+  it("proxies a custom CORS-closed host only when a backend is configured", () => {
+    const custom = "https://dem.example.test/tiles/33.tif";
+    expect(assetUrl(custom, BACKEND, [".example.test"])).toBe(
+      `${BACKEND}/api/fetch?url=${encodeURIComponent(custom)}`,
+    );
+    expect(assetUrl(custom, null, [".example.test"])).toBe(custom);
+    expect(assetUrl(custom, undefined, [".example.test"])).toBe(custom);
+  });
 });
 
 describe("raster reads through the proxy", () => {
