@@ -18,6 +18,7 @@ import { COG_BASE64 } from "./helpers/cog.ts";
 import { collectErrors } from "./helpers/console.ts";
 import { MASKED_COG, buildMaskedCogTiff } from "./helpers/masked-cog.ts";
 import { setScript } from "./helpers/script.ts";
+import { STATS_COG, buildStatsCogTiff } from "./helpers/stats-cog.ts";
 
 const TIMEOUT = 300_000;
 
@@ -319,6 +320,92 @@ test("pipeline textures are destroyed when their tiles unload", async ({ page })
     )
     .toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("uint8 COG with stored stats stretches with no explicit opts (#94)", async ({ page }) => {
+  test.setTimeout(TIMEOUT);
+  const errors = collectErrors(page);
+  blockBasemaps(page);
+  await page.goto("/");
+
+  // Columns carry 1, 4, 7, 10 and the file stores stats min 1 / max 10. With
+  // no opts the pipeline must stretch from them: value v -> round((v-1)/9*255).
+  const bytes = Buffer.from(buildStatsCogTiff()).toString("base64");
+  await runCogScript(
+    page,
+    `const bin = atob("${bytes}"); ` +
+      "const cog = Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer; " +
+      `await ctx.map.addLayer("S", cog); ` +
+      `await ctx.map.fit([${STATS_COG.bbox.join(", ")}], { padding: 0 });`,
+  );
+  expect(errors).toEqual([]);
+
+  // Column centres: 10.05, 10.15, 10.25, 10.35 (0.1° pixels); any row centre, 10.8.
+  const texels: Array<[number, number, number]> = [
+    [10.05, 10.8, 0],
+    [10.15, 10.8, 85],
+    [10.25, 10.8, 170],
+    [10.35, 10.8, 255],
+  ];
+  for (const [lng, lat, want] of texels) {
+    await expect
+      .poll(async () => isGray(await pixelAt(page, lng, lat), want, 6), {
+        timeout: 60_000,
+        message: `texel (${lng}, ${lat}) should be gray ${want} from stored stats`,
+      })
+      .toBe(true);
+  }
+});
+
+test("uint8 COG without stored stats renders identity with no errors (#94)", async ({ page }) => {
+  test.setTimeout(TIMEOUT);
+  const errors = collectErrors(page);
+  blockBasemaps(page);
+  await page.goto("/");
+
+  // Same pixels but no GDALMetadata: identity mapping, v/255. Value 10 is a
+  // dark gray (10), not stretched up to 255.
+  const bytes = Buffer.from(buildStatsCogTiff({ stats: false })).toString("base64");
+  await runCogScript(
+    page,
+    `const bin = atob("${bytes}"); ` +
+      "const cog = Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer; " +
+      `await ctx.map.addLayer("I", cog); ` +
+      `await ctx.map.fit([${STATS_COG.bbox.join(", ")}], { padding: 0 });`,
+  );
+  expect(errors).toEqual([]);
+
+  await expect
+    .poll(async () => isGray(await pixelAt(page, 10.35, 10.8), 10, 3), {
+      timeout: 60_000,
+      message: "value 10 must render identity gray 10",
+    })
+    .toBe(true);
+});
+
+test("explicit min/max still wins over stored stats (#94)", async ({ page }) => {
+  test.setTimeout(TIMEOUT);
+  const errors = collectErrors(page);
+  blockBasemaps(page);
+  await page.goto("/");
+
+  // Stats are 1..10; an explicit 0..255 range must win: value 10 -> gray 10.
+  const bytes = Buffer.from(buildStatsCogTiff()).toString("base64");
+  await runCogScript(
+    page,
+    `const bin = atob("${bytes}"); ` +
+      "const cog = Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer; " +
+      `await ctx.map.addLayer("E", cog, { min: 0, max: 255 }); ` +
+      `await ctx.map.fit([${STATS_COG.bbox.join(", ")}], { padding: 0 });`,
+  );
+  expect(errors).toEqual([]);
+
+  await expect
+    .poll(async () => isGray(await pixelAt(page, 10.35, 10.8), 10, 3), {
+      timeout: 60_000,
+      message: "explicit 0..255 must map value 10 to gray 10, not stretch",
+    })
+    .toBe(true);
 });
 
 test("the old f32 fixture still paints: COG_BASE64 through the pipeline", async ({ page }) => {

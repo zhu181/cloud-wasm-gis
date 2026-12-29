@@ -253,8 +253,9 @@ interface MapApi {
   **`bbox` cannot place a COG**: it only lands in the provenance item, and the worker parses no header (that
   would pull the 6.8 MiB lib wasm to learn something nothing reads at this point).
   A PNG layer without `bbox` is `INVALID_INPUT`.
-- `min`/`max` set an explicit display stretch (no stretch when omitted: the samples' own 0–1 / raw float
-  identity), and `nodata` makes those pixels transparent (the file's own nodata tag when omitted). They reach
+- `min`/`max` set an explicit display stretch; when omitted the pipeline stretches from the file's stored
+  band-1 statistics (GDALMetadata), falling back to the samples' own 0–1 / raw float identity when the file
+  stores none (#94). `nodata` makes those pixels transparent (the file's own nodata tag when omitted). They reach
   the GPU through the layer payload → registry layer → deck layer; the custom render pipeline
   (ADR-0021) applies them, so float COGs paint stretched instead of near-black or not at all.
 - Buffers cross by transfer in both directions (worker-protocol §2), so `addLayer` **takes ownership of the

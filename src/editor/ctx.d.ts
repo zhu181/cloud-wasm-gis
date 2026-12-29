@@ -223,7 +223,8 @@ interface MapApi {
    *  georeferencing; it must be a real COG (tiled, with GeoTIFF tags).
    *  Pass `min`/`max` to stretch the display range and `nodata` to make those
    *  pixels transparent (docs/ctx-api.md §3b); omitted fields fall back to
-   *  the file's own nodata tag and a float-identity ramp. */
+   *  the file's stored band-1 statistics, then its nodata tag, then a
+   *  float-identity ramp. */
   addLayer(
     name: string,
     cog: ArrayBuffer,

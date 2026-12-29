@@ -22,13 +22,16 @@ source, in `src/map/cog-pipeline.ts`, passed to the `COGLayer` as user `getTileD
 2. **The shader chain is explicit.** Texture → alpha (`GrayAlpha` before `BlackIsZero` when the
    second band is alpha, `Opaque` for 4-band non-alpha RGB) → nodata (`FilterNoDataVal` comparing raw
    values — unorm ranges ÷ 2^bits−1, NaN for a float source with no nodata tag) → `LinearRescale`
-   from the explicit `{min, max}` (no module when no range is given: identity) → GDAL mask as a
+   from the explicit `{min, max}`, else the file's stored band-1 statistics (#94), else no module
+   (identity) → GDAL mask as a
    nearest-filtered `r8unorm` texture → photometric conversion (`WhiteIsZero` for MinIsWhite,
    `BlackIsZero`, palette/CMYK where the source calls for it). Linear sampler when the format is
    filterable, nearest otherwise (palette, or a 32-bit float device without `float32-filterable`).
 3. **`addLayer` threads `{min, max, nodata}`.** `ctx.map.addLayer(name, cogBytes, { min, max, nodata })`
    passes them through the layer payload → registry layer → deck layer (the PNG branch already
-   honored them); omitting them still renders (the file's own nodata tag, identity stretch).
+   honored them); omitting them stretches from the file's stored GDALMetadata band statistics
+   (band 1 `STATISTICS_MINIMUM`/`STATISTICS_MAXIMUM`), falling back to identity when the file
+   stores none, with the file's own nodata tag.
 4. **The pipeline owns its textures.** With user `getTileData`/`renderTile`, deck.gl no longer
    destroys tile textures, so `onTileUnload` destroys the texture and mask the pipeline created.
    A shared `window.__cogTextureStats` counter lets e2e watch `created` against `destroyed`.
@@ -47,3 +50,6 @@ the app is what makes an explicit stretch, a nodata filter and a texture lifecyc
   change to deck.gl's raster module names or the COG tag shape has to be mirrored here.
 - `writeCOG`'s f64 default is drawable again, so no dtype quantisation is needed to put a float
   window on the map — the docs' "unsigned integers only" notes are gone.
+- Stretch precedence (#94): explicit opts → stored band-1 statistics → identity. The stats are read
+  at pipeline-build time from the opened source's `storedStats` (GDALMetadata tag 42112, parsed by
+  `@developmentseed/geotiff`); a file without them keeps the identity ramp.

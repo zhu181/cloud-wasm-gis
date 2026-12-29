@@ -21,6 +21,7 @@ function source(overrides?: {
   colorInterp?: string[];
   nodata?: number | null;
   maskImage?: unknown;
+  storedStats?: ReadonlyMap<number, { min: number | null; max: number | null }> | null;
 }): CogPipelineSource {
   return {
     cachedPrimaryImageTags: {
@@ -33,8 +34,12 @@ function source(overrides?: {
     },
     maskImage: overrides?.maskImage ?? null,
     colorInterp: overrides?.colorInterp ?? ["gray"],
+    storedStats: overrides?.storedStats ?? null,
   };
 }
+
+const rescaleOf = (plan: ReturnType<typeof buildCogModules>) =>
+  plan.modules.find((m) => m.module.name === "linearRescale")?.props;
 
 describe("buildCogModules", () => {
   it("float source without stretch: texture, NaN nodata filter, gray", () => {
@@ -83,6 +88,49 @@ describe("buildCogModules", () => {
     ]);
     expect(plan.modules[1]!.props).toEqual({ value: 0 });
     expect(plan.modules[2]!.props).toEqual({ rescaleMin: 0, rescaleMax: 11 / 255 });
+  });
+
+  it("stored band-1 stats insert linearRescale when no explicit range is given", () => {
+    const plan = buildCogModules(
+      source({
+        sampleFormat: SampleFormat.Uint,
+        bitsPerSample: [8],
+        storedStats: new Map([[1, { min: 0, max: 11 }]]),
+      }),
+    );
+    expect(plan.modules.map((m) => m.module.name)).toEqual([
+      "create-texture-unorm",
+      "linearRescale",
+      "black-is-zero",
+    ]);
+    expect(rescaleOf(plan)).toEqual({ rescaleMin: 0, rescaleMax: 11 / 255 });
+  });
+
+  it("explicit min/max wins over stored stats", () => {
+    const plan = buildCogModules(source({ storedStats: new Map([[1, { min: 0, max: 11 }]]) }), {
+      min: 2,
+      max: 8,
+    });
+    expect(rescaleOf(plan)).toEqual({ rescaleMin: 2, rescaleMax: 8 });
+  });
+
+  it("a one-sided explicit range falls through to stored stats", () => {
+    const plan = buildCogModules(source({ storedStats: new Map([[1, { min: 1, max: 4 }]]) }), {
+      min: 2,
+    });
+    expect(rescaleOf(plan)).toEqual({ rescaleMin: 1, rescaleMax: 4 });
+  });
+
+  it("unusable stored stats (flat or missing min/max) leave identity", () => {
+    for (const stats of [
+      new Map([[1, { min: 5, max: 5 }]]),
+      new Map([[1, { min: null, max: 4 }]]),
+      new Map([[1, { min: 1, max: null }]]),
+      new Map([[2, { min: 0, max: 4 }]]),
+    ]) {
+      const plan = buildCogModules(source({ storedStats: stats }));
+      expect(plan.modules.map((m) => m.module.name)).not.toContain("linearRescale");
+    }
   });
 
   it("uint16 nodata scales by 65535; identity when no stretch is given", () => {
