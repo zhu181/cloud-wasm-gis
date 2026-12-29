@@ -566,11 +566,11 @@ export function createRasterApi(rt: RasterRuntime): RasterApi {
     if (q.nodata !== undefined && !Number.isFinite(q.nodata)) {
       throw invalidInput(`writeCOG: nodata must be a finite number (got ${String(q.nodata)})`);
     }
-    // deck.gl's COGLayer (the GPU half of ctx.map.addLayer) infers a render
-    // pipeline from the sample format and only handles unsigned integers
-    // (geotiff/render-pipeline.js "non-unsigned integers not yet supported"),
-    // so a drawable COG must hold u8/u16 samples. f64 stays the default: it is
-    // the lossless export/round-trip encoding of a Float64Array window.
+    // deck.gl's COGLayer infers a render pipeline from the sample format and
+    // only handles unsigned integers, so a drawable COG used to need u8/u16
+    // samples. The custom render pipeline (docs/adr/0021) uploads every other
+    // format as 32-bit floats, so f64 stays the default: it is the lossless
+    // export/round-trip encoding of a Float64Array window and draws directly.
     const dtype = q.dtype ?? "f64";
     if (dtype !== "f64" && dtype !== "u8" && dtype !== "u16") {
       throw invalidInput(

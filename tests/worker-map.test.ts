@@ -229,6 +229,30 @@ describe("ctx.map.addLayer round-trip (worker-protocol §2)", () => {
     expect(posted.some((msg) => msg.type === "result")).toBe(true);
   });
 
+  it("threads an explicit stretch into the cog payload", async () => {
+    const posted: FromWorker[] = [];
+    const bus = createWorkerBus((msg) => posted.push(msg));
+    bus.handle({
+      type: "run",
+      runId: "r-cog-stretch",
+      code: `
+        const bytes = new Uint8Array([73, 73, 42, 0, 8, 0, 0, 0]).buffer;
+        await ctx.map.addLayer("SCL", bytes, { min: 0, max: 11, nodata: 0 });
+      `,
+    });
+
+    const deadline = Date.now() + 2000;
+    let layer = posted.find((msg) => msg.type === "layer");
+    while (layer === undefined && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      layer = posted.find((msg) => msg.type === "layer");
+    }
+    if (layer?.type !== "layer" || layer.payload.kind !== "cog") {
+      throw new Error("expected a cog layer payload");
+    }
+    expect(layer.payload.stretch).toEqual({ min: 0, max: 11, nodata: 0 });
+  });
+
   it("rejects a PNG layer with no bbox — only COG bytes place themselves", async () => {
     const posted: FromWorker[] = [];
     const bus = createWorkerBus((msg) => posted.push(msg));

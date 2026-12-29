@@ -3,7 +3,7 @@
 // is the app's source of truth for what is on the map (worker-protocol §3:
 // the layer registry lives main-side).
 
-import type { BBox, StacItem } from "../worker/protocol.ts";
+import type { BBox, CogStretch, StacItem } from "../worker/protocol.ts";
 
 export type LayerProvenance = "stac" | "local" | "plugin" | "openeo";
 
@@ -39,10 +39,14 @@ export interface PngLayer extends MapLayerBase {
 
 /** A COG the script produced or read, drawn by deck.gl on the GPU. It carries
  *  its own georeferencing, so there is no bbox: the layer reprojects from the
- *  file (that is why COG bytes go straight to `COGLayer`, worker-protocol §2). */
+ *  file (that is why COG bytes go straight to `COGLayer`, worker-protocol §2).
+ *  `stretch` is the script's explicit {min,max,nodata} (docs/adr/0021); absent
+ *  min/max fall back to the file's stored band-1 statistics, then identity;
+ *  absent nodata falls back to the file's own nodata tag. */
 export interface CogLayer extends MapLayerBase {
   kind: "cog";
   bytes: ArrayBuffer;
+  stretch?: CogStretch;
 }
 
 export type MapLayer = PngLayer | CogLayer;

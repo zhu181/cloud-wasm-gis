@@ -694,6 +694,7 @@ export default function App() {
             name: msg.name,
             provenance: layerProvenance(msg.item),
             bytes: msg.payload.bytes,
+            stretch: msg.payload.stretch,
             item: msg.item,
             opacity: 1,
             visible: true,

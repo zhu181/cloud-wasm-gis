@@ -98,9 +98,10 @@ const result = await ctx.run.rasterCalculator({
 ctx.log.info(\`calculator: \${result.bytes} bytes of COG\`);
 
 // The calculator hands back a COG (f64, lossless) — read it back through the
-// raster handle so the layer is drawn the same way any other window is: deck.gl
-// refuses non-unsigned sample formats, so a raw f64 COG cannot go to addLayer
-// (ctx-api §3). The handle also gives the kernel's own stats for the log.
+// raster handle so the layer is drawn the same way any other window is. The
+// custom COG render pipeline (docs/adr/0021) draws every sample format, so the
+// raw f64 COG could go straight to addLayer too; the handle is what gives the
+// kernel's own stats for the log.
 const handle = await ctx.raster.open(result.data);
 const ndvi = ctx.raster.readBand(handle, 0);
 const stats = ctx.raster.stats(handle, 0);

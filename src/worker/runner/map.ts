@@ -10,7 +10,7 @@
 // on the main thread. The COG payload kind stays in the protocol for layers
 // that are already COGs (deck.gl COGLayer, the spike path).
 
-import type { LayerPayload } from "../protocol.ts";
+import type { CogStretch, LayerPayload } from "../protocol.ts";
 import type { BBox } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
 
@@ -211,7 +211,7 @@ function adler32(data: Uint8Array): number {
  *  COGLayer reprojects from it, so nothing has to be parsed here — which is
  *  what keeps a COG layer from pulling the 6.8 MB lib wasm just to look at a
  *  header. */
-export function cogLayerPayload(bytes: ArrayBuffer): LayerPayload {
+export function cogLayerPayload(bytes: ArrayBuffer, stretch?: CogStretch): LayerPayload {
   // addLayer takes ownership: the bytes are transferred to the page, which
   // detaches the script's buffer (docs/ctx-api.md §3b, worker-protocol §2).
   // Refuse before posting, so a reused buffer names its cause instead of
@@ -222,7 +222,7 @@ export function cogLayerPayload(bytes: ArrayBuffer): LayerPayload {
       hint: "addLayer consumes the ArrayBuffer it is given (docs/ctx-api.md §3b); re-read the asset to draw it again",
     });
   }
-  return { kind: "cog", bytes };
+  return { kind: "cog", bytes, ...(stretch !== undefined ? { stretch } : {}) };
 }
 
 /** The `layer` payload for one rendered image (protocol §2). */
