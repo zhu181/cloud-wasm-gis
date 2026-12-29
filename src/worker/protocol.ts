@@ -90,9 +90,19 @@ export interface ErrorPayload {
 }
 
 export type LayerPayload =
-  | { kind: "cog"; bytes: ArrayBuffer } // → deck.gl COGLayer (MapboxOverlay)
+  | { kind: "cog"; bytes: ArrayBuffer; stretch?: CogStretch } // → COGLayer (MapboxOverlay)
   | { kind: "png"; png: ArrayBuffer; bbox: BBox } // → MapLibre image source
   | { kind: "geojson"; fc: GeoJSONFeatureCollection }; // → GeoJSON source
+
+/** Explicit display range for COG bytes (docs/adr/0021): values below `min`
+ *  or above `max` clamp to the ends, pixels equal to `nodata` draw
+ *  transparent. All fields optional; the pipeline falls back to the file's
+ *  own tags for whatever is not given. */
+export interface CogStretch {
+  min?: number;
+  max?: number;
+  nodata?: number;
+}
 
 /** Main → worker. */
 export type ToWorker =

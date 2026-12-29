@@ -4,7 +4,7 @@
 // worker enforces checked against one declaration file.
 
 import type { Ctx, MapApi, MapImage, PluginApi } from "../../editor/ctx.d.ts";
-import type { BBox, FromWorker, LayerPayload, RunId, StacItem } from "../protocol.ts";
+import type { BBox, CogStretch, FromWorker, LayerPayload, RunId, StacItem } from "../protocol.ts";
 import { CtxError } from "./errors.ts";
 import { createBudgetLedger, type BudgetLedger } from "./budget.ts";
 import { createRunApi } from "./kernel.ts";
@@ -119,6 +119,7 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
         palette?: "ndvi" | "gray";
         min?: number;
         max?: number;
+        nodata?: number;
         opacity?: number;
         item?: StacItem;
       },
@@ -154,7 +155,17 @@ export function assembleCtx(hooks: CtxRunHooks): CtxAssembly {
         // COG bytes: deck.gl draws them on the GPU from the file's own
         // georeferencing (worker-protocol §2). `opts.bbox` only lands in the
         // provenance item; nothing downstream places the layer by it.
-        const layerId = await request(cogLayerPayload(image), opts?.bbox ?? [0, 0, 0, 0]);
+        // A one-sided range (only min or only max) is no range: pass it
+        // through and let the pipeline ignore it.
+        const stretch: CogStretch | undefined =
+          opts?.min !== undefined || opts?.max !== undefined || opts?.nodata !== undefined
+            ? {
+                ...(opts.min !== undefined ? { min: opts.min } : {}),
+                ...(opts.max !== undefined ? { max: opts.max } : {}),
+                ...(opts.nodata !== undefined ? { nodata: opts.nodata } : {}),
+              }
+            : undefined;
+        const layerId = await request(cogLayerPayload(image, stretch), opts?.bbox ?? [0, 0, 0, 0]);
         checkCancel();
         log.info(`layer "${name}" added as ${layerId}`, { layerId });
         return layerId;

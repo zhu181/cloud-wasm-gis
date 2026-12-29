@@ -26,7 +26,15 @@ import {
   Opaque,
   WhiteIsZero,
 } from "@developmentseed/deck.gl-raster/gpu-modules";
-import { ColorInterp, parseColormap, toPixelInterleaved } from "@developmentseed/geotiff";
+import {
+  ColorInterp,
+  parseColormap,
+  toPixelInterleaved,
+  type DecoderPool,
+  type GeoTIFF,
+  type Overview,
+  type RasterTypedArray,
+} from "@developmentseed/geotiff";
 import type { Device, Texture, TextureFormat } from "@luma.gl/core";
 
 /** Explicit display range/nodata a script may pass to `ctx.map.addLayer` for
@@ -37,13 +45,14 @@ export interface CogStretch {
   nodata?: number;
 }
 
-/** The tag subset the pipeline reads — structural, so tests can fake a file. */
+/** The tag subset the pipeline reads — structural, so tests can fake a file.
+ *  A real GeoTIFF's CachedPrimaryImageTags satisfies this. */
 export interface CogTags {
-  bitsPerSample: Uint16Array;
-  sampleFormat: Uint16Array | null;
+  bitsPerSample: ArrayLike<number>;
+  sampleFormat: ArrayLike<number> | null;
   samplesPerPixel: number;
   photometric: number;
-  colorMap: unknown;
+  colorMap?: unknown;
   nodata: number | null;
 }
 
@@ -68,29 +77,9 @@ export interface CogTileData {
   mask?: Texture;
 }
 
-interface CogTileImage {
-  fetchTile(
-    x: number,
-    y: number,
-    options: { boundless: boolean; pool?: unknown; signal?: AbortSignal },
-  ): Promise<{
-    array: {
-      width: number;
-      height: number;
-      mask: Uint8Array | null;
-      layout: string;
-      data?:
-        | Uint8Array
-        | Float32Array
-        | Float64Array
-        | Uint16Array
-        | Int16Array
-        | Uint32Array
-        | Int32Array;
-      count?: number;
-    };
-  }>;
-}
+/** The tile source the pipeline fetches through — either the full image or
+ *  one of its overviews, whichever deck.gl's tile pyramid picked. */
+type CogTileImage = Pick<GeoTIFF | Overview, "fetchTile">;
 
 /** Whether the samples upload as a raw 32-bit float texture instead of a
  *  normalized one: everything except small unsigned integers, whose values a
@@ -227,28 +216,12 @@ function photometricModule(source: CogPipelineSource, float: boolean): CogModule
 /** Expand a pixel-interleaved 3-band array to 4 channels without losing
  *  precision: the stock `addAlphaChannel` truncates floats to u8/u16. */
 export function addAlphaChannelPreserving(
-  data:
-    | Uint8Array
-    | Uint16Array
-    | Float32Array
-    | Float64Array
-    | Int16Array
-    | Int32Array
-    | Uint32Array
-    | Uint8ClampedArray,
+  data: RasterTypedArray,
   width: number,
   height: number,
-):
-  | Uint8Array
-  | Uint16Array
-  | Float32Array
-  | Float64Array
-  | Int16Array
-  | Int32Array
-  | Uint32Array
-  | Uint8ClampedArray {
+): RasterTypedArray {
   const pixels = width * height;
-  const Ctor = data.constructor as new (length: number) => typeof data;
+  const Ctor = data.constructor as new (length: number) => RasterTypedArray;
   const out = new Ctor(pixels * 4);
   // Float arrays normalize alpha to 1; integer arrays to full scale, so the
   // unorm upload sees an opaque texture.
@@ -278,11 +251,11 @@ export function createCogTilePipeline(
       device: Device;
       x: number;
       y: number;
-      pool?: unknown;
+      pool?: DecoderPool;
       signal?: AbortSignal;
     },
   ) => Promise<CogTileData | null>;
-  renderTile: (data: CogTileData) => { renderPipeline: RasterModule[] } | null;
+  renderTile: (data: CogTileData | null) => { renderPipeline: RasterModule[] } | null;
   onTileUnload: (tile: { content: CogTileData | null }) => void;
   destroy: () => void;
 } {
@@ -298,7 +271,7 @@ export function createCogTilePipeline(
       device: Device;
       x: number;
       y: number;
-      pool?: unknown;
+      pool?: DecoderPool;
       signal?: AbortSignal;
     },
   ): Promise<CogTileData | null> => {
@@ -306,27 +279,19 @@ export function createCogTilePipeline(
     const tile = await image.fetchTile(x, y, { boundless: false, pool, signal });
     let array = tile.array;
     if (array.layout === "band-separate") {
-      array = toPixelInterleaved(array as never) as typeof array;
+      array = toPixelInterleaved(array);
     }
     const { width, height } = array;
-    let data = array.data!;
-    let channels = array.count ?? tags.samplesPerPixel;
+    let data: RasterTypedArray = array.data;
+    let channels = array.count;
     if (channels === 3) {
       // WebGL2 has no RGB texture format; expand to RGBA without truncating.
-      data = addAlphaChannelPreserving(data as never, width, height) as typeof data;
+      data = addAlphaChannelPreserving(data, width, height) as typeof data;
       channels = 4;
     }
 
     let format: TextureFormat;
-    let upload:
-      | Uint8Array
-      | Uint16Array
-      | Float32Array
-      | Float64Array
-      | Int16Array
-      | Int32Array
-      | Uint32Array
-      | Uint8ClampedArray = data;
+    let upload: RasterTypedArray = data;
     if (float) {
       // sampler2D cannot read sint/uint textures: upload raw 32-bit floats.
       upload = data instanceof Float32Array ? data : Float32Array.from(data);
@@ -391,9 +356,10 @@ export function createCogTilePipeline(
     } as CogTileData;
   };
 
-  const renderTile = (data: CogTileData): { renderPipeline: RasterModule[] } | null => ({
-    renderPipeline: modules.map((m) => resolveModuleProps(m, data)),
-  });
+  const renderTile = (data: CogTileData | null): { renderPipeline: RasterModule[] } | null => {
+    if (data === null) return null;
+    return { renderPipeline: modules.map((m) => resolveModuleProps(m, data)) };
+  };
 
   const onTileUnload = (tile: { content: CogTileData | null }): void => {
     const data = tile.content;
@@ -458,15 +424,7 @@ const UNORM_FORMATS: Record<string, TextureFormat> = {
 function resolveUnormFormat(
   device: Device,
   format: TextureFormat,
-  data:
-    | Uint8Array
-    | Uint16Array
-    | Float32Array
-    | Float64Array
-    | Int16Array
-    | Int32Array
-    | Uint32Array
-    | Uint8ClampedArray,
+  data: RasterTypedArray,
 ): { format: TextureFormat; data: Uint8Array | Float32Array } {
   const fallback = NORM16_FALLBACK_FORMATS[format];
   if (fallback === undefined || device.isTextureFormatSupported(format)) {
