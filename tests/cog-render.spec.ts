@@ -264,11 +264,11 @@ test("pipeline textures are destroyed when their tiles unload", async ({ page })
   blockBasemaps(page);
   await page.goto("/");
 
-  // A 1024px image spanning one degree: zooming in selects several tiles, so
+  // A 4096px image spanning one degree: zooming in selects several tiles, so
   // the cache holds more than the single tile the fit showed.
   await runCogScript(
     page,
-    "const W = 1024, H = 1024; " +
+    "const W = 4096, H = 4096; " +
       "const bytes = await ctx.raster.writeCOG({ values: new Float64Array(W * H).fill(255), width: W, height: H, epsg: 4326, transform: new Float64Array([10, 0.001, 0, 11.024, 0, -0.001]) }); " +
       'await ctx.map.addLayer("L", bytes, { min: 0, max: 255 }); ' +
       "await ctx.map.fit([10, 10, 11.024, 11.024], { padding: 0 });",
@@ -286,6 +286,10 @@ test("pipeline textures are destroyed when their tiles unload", async ({ page })
     .poll(async () => (await stats())?.created ?? 0, { timeout: 60_000 })
     .toBeGreaterThan(0);
 
+  // Baseline right after the fit: the fit shows the whole image at a coarse
+  // zoom, before any zoomed-in tiles exist, so nothing is unloaded yet.
+  const baseline = await stats();
+
   // Pan across the image: each new viewport selects fresh tiles.
   await page.evaluate(() => {
     const map = (
@@ -299,6 +303,66 @@ test("pipeline textures are destroyed when their tiles unload", async ({ page })
   await expect
     .poll(async () => (await stats())?.created ?? 0, { timeout: 60_000 })
     .toBeGreaterThan(1);
+
+  // Mid-pan eviction: deck.gl's tileset cache keeps 5x the selected tile count
+  // (Tileset2D DEFAULT_CACHE_SCALE) and only prunes tiles that are neither
+  // visible nor selected, so panning across the image must evict tiles that
+  // left the viewport and unload their textures — before the layer is removed.
+  // Asserted here so a leak during pan is caught even though removal would
+  // eventually unload everything. Zoom 14 selects the full-resolution tiles.
+  const targets: [number, number, number][] = [
+    [10.2, 10.8, 14],
+    [10.5, 10.5, 14],
+    [10.8, 10.8, 14],
+    [10.8, 10.2, 14],
+    [10.2, 10.2, 14],
+  ];
+  let evicted = false;
+  for (const [x, y, zoom] of targets) {
+    await page.evaluate(
+      ([cx, cy, z]) => {
+        const map = (
+          document.querySelector('[data-testid="map"]') as HTMLDivElement & {
+            __map?: { jumpTo(options: { center: [number, number]; zoom: number }): void };
+          }
+        ).__map;
+        if (map === undefined) throw new Error("no __map seam");
+        map.jumpTo({ center: [cx!, cy!], zoom: z! });
+      },
+      [x, y, zoom],
+    );
+    try {
+      await expect
+        .poll(async () => (await stats())?.destroyed ?? 0, { timeout: 15_000 })
+        .toBeGreaterThan(baseline?.destroyed ?? 0);
+      evicted = true;
+      break;
+    } catch {
+      // Not evicted at this viewport yet; keep panning.
+    }
+  }
+  expect(evicted, "tiles evicted during pan must unload their textures").toBe(true);
+
+  // Let in-flight tile loads settle before removing the layer: a getTileData
+  // that resolves after finalize would create a texture nothing will unload.
+  let last = await stats();
+  let stablePolls = 0;
+  await expect
+    .poll(
+      async () => {
+        const s = await stats();
+        stablePolls =
+          s?.created === last?.created && s?.destroyed === last?.destroyed ? stablePolls + 1 : 0;
+        last = s;
+        return stablePolls >= 2;
+      },
+      {
+        timeout: 30_000,
+        intervals: [500, 500, 500],
+        message: "tile loading must settle before removal",
+      },
+    )
+    .toBe(true);
 
   // Removing the layer finalizes its tileset, which is what unloads every
   // cached tile. With user getTileData/renderTile callbacks deck.gl no longer
