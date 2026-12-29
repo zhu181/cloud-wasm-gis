@@ -202,12 +202,11 @@ Rules the implementation must honour:
   `compression` and `dtype` are validated before the wasm call (`INVALID_INPUT`); the pixel array and the
   encoded bytes are budget-checked (`QUOTA`); the builder is disposed in a `finally`. A rotated `transform` is
   refused rather than silently flattened: a COG's `ModelPixelScale` has no rotation term.
-  The GPU half of `ctx.map.addLayer` infers its render pipeline from the sample format and deck.gl supports
-  unsigned integers only (`render-pipeline.js`: "non-unsigned integers not yet supported"), so `dtype` "u8" /
-  "u16" is what a drawable layer uses; those require whole-number `values` (and `nodata`) in range — writeCOG
-  refuses to truncate silently. The default "f64" is lossless: export it, chain it into `ctx.plugin.run`, or
-  read it back with `window(bytes)`; for a floating-point window that belongs on the map, `ctx.map.addLayer`
-  takes a `MapImage` + palette instead (§3b).
+  The COG render pipeline (docs/adr/0021) draws every sample format: u8/u16 upload as normalized textures,
+  every other format (including the f64 default) uploads raw as 32-bit floats. `dtype` "u8" / "u16" still
+  require whole-number `values` (and `nodata`) in range — writeCOG refuses to truncate silently — but are no
+  longer needed for a drawable layer. The default "f64" stays lossless: export it, chain it into
+  `ctx.plugin.run`, read it back with `window(bytes)`, or hand it straight to `ctx.map.addLayer` (§3b).
 
 ## 3b. `ctx.map` — layers produced by a run
 
@@ -227,6 +226,7 @@ interface MapApi {
   /** COG bytes are drawn on the GPU, not re-encoded into a PNG. */
   addLayer(name: string, cog: ArrayBuffer, opts?: {
     bbox?: BBox; opacity?: number; item?: StacItem;
+    min?: number; max?: number; nodata?: number;   // display stretch (ADR-0021)
   }): Promise<string>;
 
   /** Fits the map to a WGS84 box — the script's own output, or the AOI it read.
@@ -253,6 +253,10 @@ interface MapApi {
   **`bbox` cannot place a COG**: it only lands in the provenance item, and the worker parses no header (that
   would pull the 6.8 MiB lib wasm to learn something nothing reads at this point).
   A PNG layer without `bbox` is `INVALID_INPUT`.
+- `min`/`max` set an explicit display stretch (no stretch when omitted: the samples' own 0–1 / raw float
+  identity), and `nodata` makes those pixels transparent (the file's own nodata tag when omitted). They reach
+  the GPU through the layer payload → registry layer → deck layer; the custom render pipeline
+  (ADR-0021) applies them, so float COGs paint stretched instead of near-black or not at all.
 - Buffers cross by transfer in both directions (worker-protocol §2), so `addLayer` **takes ownership of the
   `ArrayBuffer` it is handed**: it is detached inside the worker's `post`, when the `layer` message is sent with
   the buffer in its transfer list — before `layerAdded` acks, not when the promise resolves — and the worker does
@@ -265,9 +269,12 @@ interface MapApi {
   show the layer the run just produced.
 
 **Status (M2 slice 3): both `addLayer` paths and `fit` are implemented.** `src/worker/runner/map.ts` prunes values into a
-PNG (`renderPng`) or wraps bytes as a `cog` payload; `src/map/render.ts` lazily loads `@deck.gl/mapbox` +
-`@developmentseed/deck.gl-geotiff` on the first COG layer (never in the first paint) and mounts one
-`MapboxOverlay` over MapLibre. `ctx.raster.load` is implemented in whole-file form and, since #75, with
+PNG (`renderPng`) or wraps bytes as a `cog` payload (threading `{min, max, nodata}` when given); `src/map/render.ts`
+lazily loads `@deck.gl/mapbox` + `@developmentseed/deck.gl-geotiff` on the first COG layer (never in the first paint),
+mounts one `MapboxOverlay` over MapLibre, and hands each opened COG source to its own render pipeline
+(`src/map/cog-pipeline.ts`, ADR-0021) with user `getTileData`/`renderTile`/`onTileUnload` props — so every sample
+format draws, the explicit stretch and nodata filter reach the shader, and tile textures are destroyed on unload.
+`ctx.raster.load` is implemented in whole-file form and, since #75, with
 `window`/`level`: the whole asset is fetched, the requested window decoded, and the window re-encoded as a
 f64 COG for `ctx.map.addLayer` (range-read economics stay in `ctx.raster.window`). `readBand` normalizes
 nodata to `NaN`, so scripts never branch on a file's sentinel value.

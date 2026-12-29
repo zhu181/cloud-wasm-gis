@@ -366,6 +366,11 @@ export function createCogTilePipeline(
     if (data === null || data === undefined) return;
     data.texture.destroy();
     data.mask?.destroy();
+    // RasterTileset2D.finalize() calls this once per tile and then
+    // super.finalize() calls it again for every cached tile; clearing the
+    // content keeps the second pass a no-op (Texture.destroy is idempotent, but
+    // the counter would otherwise drift).
+    tile.content = null;
     stats.destroyed++;
   };
 
