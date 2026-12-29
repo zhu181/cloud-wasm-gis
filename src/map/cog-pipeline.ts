@@ -7,7 +7,8 @@
 // This module takes over with `getTileData`/`renderTile`/`onTileUnload` props:
 // unsigned 8/16-bit samples still upload as normalized textures, every other
 // sample format uploads raw as a 32-bit float texture, and an explicit
-// {min, max, nodata} from `ctx.map.addLayer` threads into the shader chain.
+// {min, max, nodata} from `ctx.map.addLayer` threads into the shader chain
+// (no explicit range: the file's stored band-1 statistics, else identity).
 //
 // The pipeline owns the textures it creates: with user callbacks deck.gl no
 // longer destroys tile textures, so `onTileUnload` does (criterion #93d).
@@ -60,6 +61,9 @@ export interface CogPipelineSource {
   cachedPrimaryImageTags: CogTags;
   maskImage: unknown;
   colorInterp: ArrayLike<string>;
+  /** The file's GDALMetadata band statistics, 1-based band index (GeoTIFF's
+   *  `storedStats`). Absent or null means the file stores none. */
+  storedStats?: ReadonlyMap<number, { min: number | null; max: number | null }> | null;
 }
 
 /** Per-tile GPU allocations, counted so tests can watch for a leak (#93d). */
@@ -131,12 +135,13 @@ export function buildCogModules(
     modules.push({ module: FilterNoDataVal, props: { value: Number.NaN } });
   }
 
-  if (stretch?.min !== undefined && stretch?.max !== undefined) {
+  const range = displayRange(source, stretch);
+  if (range !== null) {
     modules.push({
       module: LinearRescale,
       props: {
-        rescaleMin: float ? stretch.min : stretch.min / maxVal,
-        rescaleMax: float ? stretch.max : stretch.max / maxVal,
+        rescaleMin: float ? range.min : range.min / maxVal,
+        rescaleMax: float ? range.max : range.max / maxVal,
       },
     });
   }
@@ -152,6 +157,25 @@ export function buildCogModules(
   if (toRGB) modules.push(toRGB);
 
   return { modules, float };
+}
+
+/** The stretch precedence (issue #94): an explicit {min, max} from
+ *  `addLayer` opts, else the file's stored band-1 statistics, else null
+ *  (identity — no rescale module). A one-sided explicit range is not a range
+ *  and falls through to the stored stats. Flat stats (min === max) would
+ *  divide by zero, so they count as unusable. */
+function displayRange(
+  source: CogPipelineSource,
+  stretch: CogStretch | undefined,
+): { min: number; max: number } | null {
+  if (stretch?.min !== undefined && stretch?.max !== undefined) {
+    return { min: stretch.min, max: stretch.max };
+  }
+  const stats = source.storedStats?.get(1);
+  if (stats?.min != null && stats.max != null && stats.max > stats.min) {
+    return { min: stats.min, max: stats.max };
+  }
+  return null;
 }
 
 /** The module that sets alpha from the image's bands, or null when the

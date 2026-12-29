@@ -41,7 +41,8 @@ export interface PngLayer extends MapLayerBase {
  *  its own georeferencing, so there is no bbox: the layer reprojects from the
  *  file (that is why COG bytes go straight to `COGLayer`, worker-protocol §2).
  *  `stretch` is the script's explicit {min,max,nodata} (docs/adr/0021); absent
- *  fields fall back to the file's own nodata tag and a float-identity ramp. */
+ *  min/max fall back to the file's stored band-1 statistics, then identity;
+ *  absent nodata falls back to the file's own nodata tag. */
 export interface CogLayer extends MapLayerBase {
   kind: "cog";
   bytes: ArrayBuffer;
