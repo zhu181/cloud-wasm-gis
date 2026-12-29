@@ -21,8 +21,9 @@ Three instruments, one per question the prototype must answer:
 ## 1. Automated: the Playwright smoke specs
 
 The specs live in `tests/`, run by the existing `vp`-managed Playwright setup
-(`npm run test:e2e`; config in `playwright.config.ts`, dev server locally,
-`vp preview` of the built artifact in CI):
+(`npm run test:e2e`; config in `playwright.config.ts`, `vp preview` of the built
+artifact by default — run `npm run build` first — and `PLAYWRIGHT_DEV=1` for
+`vp dev` locally):
 
 - `tests/smoke.spec.ts` (exists) — shell renders quietly; with no backend
   configured only the paste box is offered (ADR-0011's backend-absent path).

@@ -38,7 +38,10 @@ const WIDGET_SOURCE = readFileSync(
 // while the client talked to a different child. A port nothing else uses keeps
 // the two ends of this test unambiguous.
 const PORT = 19433;
-const ORIGIN = process.env.CI ? "http://localhost:4173" : "http://localhost:5173";
+// Mirrors playwright.config.ts: preview (4173) is the default, PLAYWRIGHT_DEV=1
+// runs against the dev server (5173).
+const ORIGIN =
+  process.env.PLAYWRIGHT_DEV === "1" ? "http://localhost:5173" : "http://localhost:4173";
 
 // One relay, one port: serial, and only one test in the file.
 test.describe.configure({ mode: "serial" });

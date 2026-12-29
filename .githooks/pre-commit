@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs `npm run check` (format + lint + types) before each commit, so lockfile
+# and format drift is caught locally instead of in CI. Enable per clone with:
+#   npm run hooks:install
+exec node scripts/pre-commit.mjs

@@ -210,7 +210,7 @@ vp build              # typecheck + production build into dist/
 vp check              # format + lint + types — the single gate
 vp check --fix        # same, writing fixes
 vp test               # Vitest (unit: worker runner, protocol, client)
-npm run test:e2e      # Playwright (smoke, star chain, kernel, plugin, COG layer, login)
+npm run build && npm run test:e2e  # Playwright against the built artifact (PLAYWRIGHT_DEV=1 for vp dev)
 npm run audit         # shipping deps only; the transitive pins are ADR-0016
 npm run budget        # the §2 gate: run→layer, split into network vs the page's own work
 ```
