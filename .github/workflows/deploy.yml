@@ -78,7 +78,7 @@ jobs:
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Point the pull request at the preview
         if: steps.publish.outputs.skipped != 'true'
-        uses: marocchino/sticky-pull-request-comment@v2
+        uses: marocchino/sticky-pull-request-comment@v4
         with:
           header: preview
           message: |
